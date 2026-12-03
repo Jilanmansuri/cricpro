@@ -59,6 +59,8 @@ export default function RankingsDrawerScreen() {
   const [format, setFormat] = useState<'T20' | 'ODI' | 'Test'>('T20');
   const [category, setCategory] = useState<'batters' | 'bowlers' | 'all-rounders'>('batters');
   const [scope, setScope] = useState<'career' | 'tournament'>('career');
+  const [tournaments, setTournaments] = useState<any[]>([]);
+  const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(null);
 
   // Time-based filtering state
   const [timeFilter, setTimeFilter] = useState<'all' | 'recent' | 'year' | '30days' | 'custom'>('all');
@@ -86,11 +88,15 @@ export default function RankingsDrawerScreen() {
     fmt = format,
     scp = scope,
     tFilter = timeFilter,
-    asOf = selectedAsOfDate
+    asOf = selectedAsOfDate,
+    tId = selectedTournamentId
   ) => {
     setIsLoading(true);
     try {
       let queryParams = `/players/rankings?format=${fmt}&scope=${scp}&limit=10`;
+      if (scp === 'tournament' && tId) {
+        queryParams += `&tournamentId=${tId}`;
+      }
       if (tFilter === 'all') {
         queryParams += `&window=all`;
       } else if (tFilter === 'recent') {
@@ -121,8 +127,13 @@ export default function RankingsDrawerScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      fetchRankings(format, scope, timeFilter, selectedAsOfDate);
-    }, [format, scope, timeFilter, selectedAsOfDate])
+      api.get('/tournaments').then((res) => {
+        if (res.data?.success && Array.isArray(res.data.data)) {
+          setTournaments(res.data.data);
+        }
+      }).catch(() => {});
+      fetchRankings(format, scope, timeFilter, selectedAsOfDate, selectedTournamentId);
+    }, [format, scope, timeFilter, selectedAsOfDate, selectedTournamentId])
   );
 
   const getCurrentList = () => {
@@ -412,7 +423,7 @@ export default function RankingsDrawerScreen() {
                 ]}
                 onPress={() => {
                   setScope(scp);
-                  fetchRankings(format, scp, timeFilter, selectedAsOfDate);
+                  fetchRankings(format, scp, timeFilter, selectedAsOfDate, selectedTournamentId);
                 }}
               >
                 <Text
@@ -428,6 +439,64 @@ export default function RankingsDrawerScreen() {
             ))}
           </View>
         </View>
+
+        {/* Tournament selector bar when Tourney scope is active */}
+        {scope === 'tournament' && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={[styles.timeFilterScroll, { paddingBottom: 4 }]}
+          >
+            <TouchableOpacity
+              style={[
+                styles.timePill,
+                { borderColor: colors.border, backgroundColor: colors.background },
+                !selectedTournamentId && { backgroundColor: 'rgba(139, 92, 246, 0.16)', borderColor: '#8B5CF6' },
+              ]}
+              onPress={() => {
+                setSelectedTournamentId(null);
+                fetchRankings(format, 'tournament', timeFilter, selectedAsOfDate, null);
+              }}
+            >
+              <Text
+                style={[
+                  styles.timePillText,
+                  { color: !selectedTournamentId ? '#8B5CF6' : colors.textMuted },
+                  !selectedTournamentId && { fontWeight: '800' },
+                ]}
+              >
+                All Tournaments
+              </Text>
+            </TouchableOpacity>
+            {tournaments.map((t) => {
+              const active = selectedTournamentId === t._id;
+              return (
+                <TouchableOpacity
+                  key={t._id}
+                  style={[
+                    styles.timePill,
+                    { borderColor: colors.border, backgroundColor: colors.background },
+                    active && { backgroundColor: '#8B5CF6', borderColor: '#8B5CF6' },
+                  ]}
+                  onPress={() => {
+                    setSelectedTournamentId(t._id);
+                    fetchRankings(format, 'tournament', timeFilter, selectedAsOfDate, t._id);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.timePillText,
+                      { color: active ? '#fff' : colors.textMuted },
+                      active && { fontWeight: '800' },
+                    ]}
+                  >
+                    🏆 {t.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
 
         {/* Time-Based Period / As-Of Date Filter Bar */}
         <ScrollView

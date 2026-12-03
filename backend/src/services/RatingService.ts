@@ -685,8 +685,10 @@ export class RatingService {
     if (userId) {
       matchQuery.createdBy = new Types.ObjectId(userId);
     }
-    if (scope === 'tournament' && tournamentId) {
+    if (scope === 'tournament' && tournamentId && Types.ObjectId.isValid(tournamentId)) {
       matchQuery.tournamentId = new Types.ObjectId(tournamentId);
+    } else if (scope === 'tournament') {
+      matchQuery.tournamentId = { $exists: true, $ne: null };
     }
 
     // Fetch all candidate matches in this scope

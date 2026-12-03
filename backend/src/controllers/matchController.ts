@@ -40,7 +40,7 @@ export const getMatches = async (req: Request, res: Response): Promise<void> => 
 
 export const getMatchById = async (req: Request, res: Response): Promise<void> => {
   try {
-    const match = await matchRepository.findById(req.params.id, ['teamA', 'teamB', 'venueId', 'mvp']);
+    const match = await matchRepository.findById(req.params.id, ['teamA', 'teamB', 'venueId', 'mvp', 'tournamentId']);
     if (!match) {
       res.status(404).json({ success: false, message: 'Match not found' });
       return;
@@ -181,13 +181,22 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       }
     }
 
+    // Run Auto Player Name Mapping (e.g. WCC2 fake names -> Original CSK/Player names)
+    const { NameMappingService } = await import('../services/NameMappingService');
+    const nameMappingService = new NameMappingService();
+    const userId = (req as any).user?._id;
+    const mappingResult = await nameMappingService.applyMappingsToPayload(extractedScorecard, userId);
+    extractedScorecard = mappingResult.payload;
+    if (mappingResult.replacedCount > 0) {
+      console.log(`[ScorecardScan] Auto-mapped ${mappingResult.replacedCount} player name reference(s):`, mappingResult.replacements);
+    }
+
     // Run Scorecard Validation
     const validationResult = validationService.validateScorecard(extractedScorecard);
 
     // Resolve Teams against Team Master
     const { TeamMatchingService } = await import('../services/TeamMatchingService');
     const teamMatchingService = new TeamMatchingService();
-    const userId = (req as any).user?._id;
 
     const teamAResolution = await teamMatchingService.resolveTeamMaster(
       extractedScorecard.match.teamA,
@@ -439,7 +448,8 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       teamBBatting,
       teamABowling,
       extrasA,
-      extrasB
+      extrasB,
+      nameReplacements: mappingResult.replacements
     };
 
     res.json({
@@ -593,4 +603,35 @@ export const bulkExportMatches = async (req: Request, res: Response): Promise<vo
   }
 };
 
-export default { getMatches, getMatchById, checkDuplicateMatch, uploadScorecard, exportScorecard, bulkExportMatches };
+export const deleteMatchById = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const result = await matchService.deleteMatch(req.params.id, userId);
+    res.json({
+      success: true,
+      message: 'Match deleted and all career, team, and tournament standings recalculated',
+      data: result,
+    });
+  } catch (error: any) {
+    const status = error.message?.includes('not found') ? 404 : error.message?.includes('authorized') ? 403 : 500;
+    res.status(status).json({ success: false, message: error.message || 'Failed to delete match' });
+  }
+};
+
+export const assignMatchTournament = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const { tournamentId } = req.body;
+    const updatedMatch = await matchService.assignMatchToTournament(req.params.id, tournamentId, userId);
+    res.json({
+      success: true,
+      message: tournamentId ? 'Match linked to tournament and standings updated' : 'Match removed from tournament',
+      data: updatedMatch,
+    });
+  } catch (error: any) {
+    const status = error.message?.includes('not found') ? 404 : error.message?.includes('authorized') ? 403 : 500;
+    res.status(status).json({ success: false, message: error.message || 'Failed to update match tournament' });
+  }
+};
+
+export default { getMatches, getMatchById, checkDuplicateMatch, uploadScorecard, exportScorecard, bulkExportMatches, deleteMatchById, assignMatchTournament };

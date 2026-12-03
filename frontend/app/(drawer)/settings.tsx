@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Switch, TouchableOpacity } from 'react-native';
 import { useTheme } from '../../components/Theme';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -6,12 +6,14 @@ import { useAuthStore } from '../../store/authStore';
 import { useRouter } from 'expo-router';
 import Card from '../../components/Card';
 import Avatar from '../../components/Avatar';
+import { NameMappingModal } from '../../components/NameMappingModal';
 
 export default function SettingsScreen() {
   const { colors, isDarkMode, setTheme, toggleTheme } = useTheme();
   const { notificationsEnabled, toggleNotifications } = useSettingsStore();
   const { user, logout } = useAuthStore();
   const router = useRouter();
+  const [mappingModalVisible, setMappingModalVisible] = useState(false);
 
   const handleLogout = async () => {
     await logout();
@@ -104,7 +106,7 @@ export default function SettingsScreen() {
           />
         </View>
 
-        <View style={styles.settingRow}>
+        <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
           <View style={styles.settingLabelGroup}>
             <Text style={[styles.settingLabel, { color: colors.text }]}>Push Notifications</Text>
             <Text style={[styles.settingSub, { color: colors.textMuted }]}>Match alerts & updates</Text>
@@ -116,6 +118,20 @@ export default function SettingsScreen() {
             thumbColor={'#ffffff'}
           />
         </View>
+
+        <TouchableOpacity
+          style={styles.settingRow}
+          onPress={() => setMappingModalVisible(true)}
+          activeOpacity={0.75}
+        >
+          <View style={styles.settingLabelGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>🔄 Player Name Auto-Mapping</Text>
+            <Text style={[styles.settingSub, { color: colors.textMuted }]}>
+              WCC2 to Original CSK & custom name rules
+            </Text>
+          </View>
+          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 13 }}>Manage →</Text>
+        </TouchableOpacity>
       </Card>
 
       {/* Account actions */}
@@ -125,6 +141,11 @@ export default function SettingsScreen() {
       >
         <Text style={[styles.logoutText, { color: colors.error }]}>Sign Out</Text>
       </TouchableOpacity>
+
+      <NameMappingModal
+        visible={mappingModalVisible}
+        onClose={() => setMappingModalVisible(false)}
+      />
     </View>
   );
 }

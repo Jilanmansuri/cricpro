@@ -2104,4 +2104,194 @@ export const getPlayerRankings = async (req: Request, res: Response): Promise<vo
   }
 };
 
+export const getPlayerNameMappings = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const { NameMappingService } = await import('../services/NameMappingService');
+    const service = new NameMappingService();
+    const { entries } = await service.getMergedMappings(userId);
+    res.json({
+      success: true,
+      data: entries,
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to load name mappings' });
+  }
+};
+
+export const upsertPlayerNameMapping = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const rawSource = String(req.body.sourceName || req.body.rawSourceName || '').trim();
+    const targetName = String(req.body.targetName || '').trim();
+    const teamTag = String(req.body.teamTag || 'Custom').trim();
+
+    if (!rawSource || !targetName) {
+      res.status(400).json({ success: false, message: 'Both sourceName (left) and targetName (right) are required.' });
+      return;
+    }
+
+    const { NameMappingService } = await import('../services/NameMappingService');
+    const { PlayerNameMapping } = await import('../models/PlayerNameMapping');
+    const normalizedSource = NameMappingService.normalizeKey(rawSource);
+
+    const saved = await PlayerNameMapping.findOneAndUpdate(
+      { sourceName: normalizedSource, createdBy: userId || null },
+      {
+        $set: {
+          sourceName: normalizedSource,
+          rawSourceName: rawSource,
+          targetName,
+          teamTag,
+          isActive: true,
+          createdBy: userId || null,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    res.json({
+      success: true,
+      message: `Mapping saved: ${rawSource} -> ${targetName}`,
+      data: saved,
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to save name mapping' });
+  }
+};
+
+export const bulkUpsertPlayerNameMappings = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const items = Array.isArray(req.body.mappings) ? req.body.mappings : [];
+    if (items.length === 0) {
+      res.status(400).json({ success: false, message: 'mappings array is required.' });
+      return;
+    }
+
+    const { NameMappingService } = await import('../services/NameMappingService');
+    const { PlayerNameMapping } = await import('../models/PlayerNameMapping');
+
+    let savedCount = 0;
+    for (const item of items) {
+      const rawSource = String(item.sourceName || item.rawSourceName || '').trim();
+      const targetName = String(item.targetName || '').trim();
+      const teamTag = String(item.teamTag || req.body.teamTag || 'Custom').trim();
+      if (!rawSource || !targetName) continue;
+
+      const normalizedSource = NameMappingService.normalizeKey(rawSource);
+      await PlayerNameMapping.findOneAndUpdate(
+        { sourceName: normalizedSource, createdBy: userId || null },
+        {
+          $set: {
+            sourceName: normalizedSource,
+            rawSourceName: rawSource,
+            targetName,
+            teamTag,
+            isActive: true,
+            createdBy: userId || null,
+          },
+        },
+        { upsert: true }
+      );
+      savedCount++;
+    }
+
+    const service = new NameMappingService();
+    const { entries } = await service.getMergedMappings(userId);
+    res.json({
+      success: true,
+      message: `${savedCount} player name mappings saved.`,
+      data: entries,
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to save bulk mappings' });
+  }
+};
+
+export const deletePlayerNameMapping = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const { id } = req.params;
+    const { PlayerNameMapping } = await import('../models/PlayerNameMapping');
+
+    const doc = await PlayerNameMapping.findById(id);
+    if (!doc) {
+      res.status(404).json({ success: false, message: 'Mapping not found' });
+      return;
+    }
+
+    if (doc.createdBy && userId && doc.createdBy.toString() !== userId.toString()) {
+      res.status(403).json({ success: false, message: 'Not authorized to delete this mapping' });
+      return;
+    }
+
+    await PlayerNameMapping.deleteOne({ _id: id });
+    res.json({ success: true, message: 'Mapping removed' });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to delete mapping' });
+  }
+};
+
+export const applyNameMappingsToExistingData = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const { NameMappingService } = await import('../services/NameMappingService');
+    const { Player } = await import('../models/Player');
+    const { PlayerMatchStats } = await import('../models/PlayerMatchStats');
+    const { CareerStats } = await import('../models/CareerStats');
+    const { StatsService } = await import('../services/StatsService');
+
+    const service = new NameMappingService();
+    const { lookup } = await service.getMergedMappings(userId);
+
+    const playerQuery: any = userId ? { createdBy: userId } : {};
+    const players = await Player.find(playerQuery);
+    const statsService = new StatsService();
+
+    let renamedCount = 0;
+    let mergedCount = 0;
+
+    for (const p of players) {
+      const targetName = service.resolveName(p.name, lookup);
+      if (targetName === p.name) continue;
+
+      const existingTarget = await Player.findOne({
+        _id: { $ne: p._id },
+        ...(userId ? { createdBy: userId } : {}),
+        name: { $regex: new RegExp(`^${targetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+
+      if (existingTarget) {
+        // Reassign match stats from old fake-named player to real player
+        await PlayerMatchStats.updateMany(
+          { playerId: p._id },
+          { $set: { playerId: existingTarget._id, playerName: existingTarget.name } }
+        );
+        await CareerStats.deleteMany({ playerId: p._id });
+        await Player.deleteOne({ _id: p._id });
+        await statsService.recalculatePlayerCareer(existingTarget._id as any);
+        mergedCount++;
+      } else {
+        p.name = targetName;
+        if (!p.fullName) p.fullName = targetName;
+        if (!p.aliases.includes(targetName)) p.aliases.push(targetName);
+        await p.save();
+        await PlayerMatchStats.updateMany({ playerId: p._id }, { $set: { playerName: targetName } });
+        await CareerStats.updateMany({ playerId: p._id }, { $set: { playerName: targetName } });
+        renamedCount++;
+      }
+    }
+
+    cacheManager.invalidateAllStats();
+    res.json({
+      success: true,
+      message: `Applied mappings to existing records: ${renamedCount} renamed, ${mergedCount} merged.`,
+      data: { renamedCount, mergedCount },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to apply mappings' });
+  }
+};
+
 

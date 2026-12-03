@@ -34,6 +34,20 @@ export class TournamentService {
     );
   }
 
+  public async getTournamentById(tournamentId: string): Promise<ITournament | null> {
+    return await this.tournamentRepository.findById(tournamentId);
+  }
+
+  public async getTournamentMatches(tournamentId: string): Promise<any[]> {
+    return await this.matchRepository.find(
+      { tournamentId: new Types.ObjectId(tournamentId) },
+      {
+        populate: ['teamA', 'teamB', 'venueId', 'mvp'],
+        sort: { date: -1 },
+      }
+    );
+  }
+
   public async getLeaders(tournamentId: string): Promise<any> {
     const tId = new Types.ObjectId(tournamentId);
     const matches = await this.matchRepository.find({ tournamentId: tId });

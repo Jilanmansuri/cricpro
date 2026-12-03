@@ -10,6 +10,7 @@ import { StatsService } from './StatsService';
 import { IMatch } from '../types';
 import { isKnownForeignPlayer } from '../utils/foreignPlayerGuard';
 import { cacheManager } from '../utils/cacheManager';
+import { NameMappingService } from './NameMappingService';
 
 interface BattingItem {
   name: string;
@@ -57,6 +58,7 @@ export class MatchService {
   private playerMatchingService: PlayerMatchingService;
   private teamMatchingService: TeamMatchingService;
   private statsService: StatsService;
+  private nameMappingService: NameMappingService;
 
   constructor() {
     this.matchRepository = new MatchRepository();
@@ -66,6 +68,13 @@ export class MatchService {
     this.playerMatchingService = new PlayerMatchingService();
     this.teamMatchingService = new TeamMatchingService();
     this.statsService = new StatsService();
+    this.nameMappingService = new NameMappingService();
+  }
+
+  private isIplTeam(teamDoc: any): boolean {
+    if (!teamDoc) return false;
+    const teamId = (teamDoc.teamId || '').toUpperCase();
+    return teamId.startsWith('IPL_') || teamDoc.league?.toLowerCase() === 'ipl';
   }
 
   private addOvers(o1: number, o2: number): number {
@@ -79,7 +88,7 @@ export class MatchService {
    * Determine if a team represents India (or an Indian franchise like IPL)
    * to strictly prevent foreign/opponent players from being added to stats.
    */
-  private isIndianOrEligibleTeam(teamDoc: any): boolean {
+  private isIndianOrEligibleTeam(teamDoc: any, isTournamentMatch: boolean = false): boolean {
     if (!teamDoc) return false;
     const teamId = (teamDoc.teamId || '').toUpperCase();
     const name = (teamDoc.name || '').toLowerCase();
@@ -114,7 +123,12 @@ export class MatchService {
       return false;
     }
 
-    // Default to false for unknown non-Indian teams
+    // Allow custom / club teams when playing in a tracked tournament
+    if (isTournamentMatch) {
+      return true;
+    }
+
+    // Default to false for unknown non-Indian teams outside tournaments
     return false;
   }
 
@@ -316,9 +330,11 @@ export class MatchService {
     return null;
   }
 
-  public async saveMatch(payload: any): Promise<IMatch> {
+  public async saveMatch(rawPayload: any): Promise<IMatch> {
     try {
-      const userId = payload.userId || payload.createdBy;
+      const userId = rawPayload.userId || rawPayload.createdBy;
+      const mapped = await this.nameMappingService.applyMappingsToPayload(rawPayload, userId);
+      const payload = mapped.payload;
       const matchInfo = payload.matchInfo || payload.match || {};
       const {
         date,
@@ -503,6 +519,11 @@ export class MatchService {
       let match: any = null;
       const targetMatchId = payload.matchId || matchInfo.matchId || matchInfo._id;
 
+      const validTournamentId =
+        tournamentId && Types.ObjectId.isValid(String(tournamentId))
+          ? new Types.ObjectId(String(tournamentId))
+          : undefined;
+
       if (targetMatchId && Types.ObjectId.isValid(targetMatchId)) {
         // Explicit update of an existing match
         match = await this.matchRepository.findById(targetMatchId);
@@ -516,6 +537,7 @@ export class MatchService {
           if (mvpPlayerId) match.mvp = mvpPlayerId;
           if (ocrConfidence) match.ocrConfidence = Number(ocrConfidence);
           if (payload.format) match.format = payload.format;
+          if (validTournamentId) match.tournamentId = validTournamentId;
           if (userId && !match.createdBy) match.createdBy = userId;
           await match.save();
 
@@ -554,7 +576,7 @@ export class MatchService {
 
         console.log(`[MatchService] Creating brand new match record between ${teamA.name} and ${teamB.name}...`);
         match = await this.matchRepository.create({
-          tournamentId: tournamentId ? new Types.ObjectId(tournamentId) : undefined,
+          tournamentId: validTournamentId,
           venueId: venue ? venue._id : undefined,
           date: date ? new Date(date) : new Date(),
           overs: Number(overs) || 20,
@@ -607,12 +629,15 @@ export class MatchService {
         bowlers: BowlingItem[],
         fieldingMap: { [name: string]: { catches: number; stumpings: number; runOuts: number } }
       ) => {
-        // STRICT GUARD: Only track players for Team India (and Indian franchise leagues like IPL).
-        // Non-Indian / opponent teams (Australia, Pakistan, England, etc.) must NEVER create players or stats!
-        if (!this.isIndianOrEligibleTeam(teamDoc)) {
+        // STRICT GUARD: Only track players for Team India, IPL franchises, or custom tournament teams.
+        // Foreign national teams (Australia, Pakistan, England, etc.) must NEVER create Team India players!
+        const hasTournament = Boolean(validTournamentId);
+        if (!this.isIndianOrEligibleTeam(teamDoc, hasTournament)) {
           console.log(`[MatchService] Skipping player creation and stats calculation for opponent/non-Indian team: ${teamDoc?.name || 'Unknown'}`);
           return;
         }
+
+        const isIplOrClubSquad = this.isIplTeam(teamDoc) || (hasTournament && teamDoc?.teamId !== 'INT_IND');
 
         const playerStatsMap = new Map<string, {
           name: string;
@@ -624,7 +649,7 @@ export class MatchService {
         // 1. Batting
         for (const bat of batters) {
           if (!bat.name || !bat.name.trim()) continue;
-          if (isKnownForeignPlayer(bat.name)) {
+          if (!isIplOrClubSquad && isKnownForeignPlayer(bat.name)) {
             console.log(`[MatchService] Skipping foreign player from batting: ${bat.name}`);
             continue;
           }
@@ -667,7 +692,7 @@ export class MatchService {
         // 2. Bowling
         for (const bowl of bowlers) {
           if (!bowl.name || !bowl.name.trim()) continue;
-          if (isKnownForeignPlayer(bowl.name)) {
+          if (!isIplOrClubSquad && isKnownForeignPlayer(bowl.name)) {
             console.log(`[MatchService] Skipping foreign player from bowling: ${bowl.name}`);
             continue;
           }
@@ -730,18 +755,20 @@ export class MatchService {
 
         // Save each player to DB and create PlayerMatchStats
         for (const entry of playerStatsMap.values()) {
-          if (isKnownForeignPlayer(entry.name)) {
+          if (!isIplOrClubSquad && isKnownForeignPlayer(entry.name)) {
             console.log(`[MatchService] Guard blocked foreign player from creation: ${entry.name}`);
             continue;
           }
 
           const player = await this.playerMatchingService.findOrCreatePlayer(entry.name, {
-            country: 'India',
-            nationalTeamId: 'INT_IND'
+            country: isIplOrClubSquad ? '' : 'India',
+            nationalTeamId: isIplOrClubSquad ? '' : 'INT_IND',
+            iplTeamId: this.isIplTeam(teamDoc) ? (teamDoc.teamId || '') : '',
+            allowForeign: isIplOrClubSquad,
           }, undefined, userId);
           affectedPlayerIds.push(player._id as Types.ObjectId);
 
-          if (this.isIndianOrEligibleTeam(teamDoc)) {
+          if (this.isIndianOrEligibleTeam(teamDoc, hasTournament)) {
             if (!teamDoc.players.some((id: any) => id.toString() === player._id.toString())) {
               teamDoc.players.push(player._id as Types.ObjectId);
             }
@@ -779,8 +806,8 @@ export class MatchService {
       await this.statsService.recalculateTeamStats(teamB._id as Types.ObjectId);
 
       // Recalculate Tournament Points Table if match is part of a tournament
-      if (tournamentId) {
-        await this.statsService.recalculateTournamentPointsTable(new Types.ObjectId(tournamentId));
+      if (validTournamentId) {
+        await this.statsService.recalculateTournamentPointsTable(validTournamentId);
       }
 
       // Invalidate all stats, rankings, leaderboard, and career caches
@@ -791,6 +818,80 @@ export class MatchService {
       console.error('MatchService saveMatch error:', error);
       throw error;
     }
+  }
+
+  public async deleteMatch(matchId: string, userId?: any): Promise<{ deleted: boolean }> {
+    const match = await this.matchRepository.findById(matchId);
+    if (!match) {
+      throw new Error('Match not found');
+    }
+
+    if (userId && match.createdBy && match.createdBy.toString() !== userId.toString()) {
+      throw new Error('Not authorized to delete this match');
+    }
+
+    const statsDocs = await this.playerMatchStatsRepository.find({ matchId: match._id });
+    const affectedPlayerIds = Array.from(
+      new Set(statsDocs.map(s => s.playerId.toString()))
+    ).map(id => new Types.ObjectId(id));
+
+    await this.playerMatchStatsRepository.deleteMany({ matchId: match._id });
+    await this.matchRepository.delete(match._id);
+
+    for (const pId of affectedPlayerIds) {
+      await this.statsService.recalculatePlayerCareer(pId);
+    }
+
+    if (match.teamA) {
+      await this.statsService.recalculateTeamStats(match.teamA as Types.ObjectId);
+    }
+    if (match.teamB) {
+      await this.statsService.recalculateTeamStats(match.teamB as Types.ObjectId);
+    }
+    if (match.tournamentId) {
+      await this.statsService.recalculateTournamentPointsTable(match.tournamentId as Types.ObjectId);
+    }
+
+    cacheManager.invalidateAllStats();
+    return { deleted: true };
+  }
+
+  public async assignMatchToTournament(
+    matchId: string,
+    tournamentId?: string | null,
+    userId?: any
+  ): Promise<IMatch> {
+    const match = await this.matchRepository.findById(matchId);
+    if (!match) {
+      throw new Error('Match not found');
+    }
+
+    if (userId && match.createdBy && match.createdBy.toString() !== userId.toString()) {
+      throw new Error('Not authorized to update this match');
+    }
+
+    const oldTournamentId = match.tournamentId ? new Types.ObjectId(match.tournamentId.toString()) : null;
+    const newTournamentId =
+      tournamentId && Types.ObjectId.isValid(String(tournamentId))
+        ? new Types.ObjectId(String(tournamentId))
+        : undefined;
+
+    if (newTournamentId) {
+      match.tournamentId = newTournamentId;
+    } else {
+      match.tournamentId = undefined;
+    }
+    await match.save();
+
+    if (oldTournamentId && (!newTournamentId || oldTournamentId.toString() !== newTournamentId.toString())) {
+      await this.statsService.recalculateTournamentPointsTable(oldTournamentId);
+    }
+    if (newTournamentId) {
+      await this.statsService.recalculateTournamentPointsTable(newTournamentId);
+    }
+
+    cacheManager.invalidateAllStats();
+    return (await this.matchRepository.findById(matchId, ['teamA', 'teamB', 'venueId', 'mvp', 'tournamentId'])) as IMatch;
   }
 }
 

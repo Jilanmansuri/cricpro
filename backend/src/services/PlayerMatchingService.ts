@@ -82,9 +82,13 @@ export class PlayerMatchingService {
     if (!name) return null;
     const lowerName = name.toLowerCase();
 
-    // 1. Exact case-insensitive match
+    // 1. Exact case-insensitive match (name or fullName)
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const filter: any = {
-      name: { $regex: new RegExp(`^${name}$`, 'i') }
+      $or: [
+        { name: { $regex: new RegExp(`^${escapedName}$`, 'i') } },
+        { fullName: { $regex: new RegExp(`^${escapedName}$`, 'i') } }
+      ]
     };
     if (userId) filter.createdBy = userId;
     let matchedPlayer = await this.playerRepository.findOne(filter, undefined, session);
@@ -143,7 +147,7 @@ export class PlayerMatchingService {
 
   public async findOrCreatePlayer(
     name: string,
-    metadata?: { country?: string; nationalTeamId?: string; iplTeamId?: string; fullName?: string },
+    metadata?: { country?: string; nationalTeamId?: string; iplTeamId?: string; fullName?: string; allowForeign?: boolean },
     session?: mongoose.ClientSession,
     userId?: any
   ): Promise<IPlayer> {
@@ -152,10 +156,12 @@ export class PlayerMatchingService {
       throw new Error('Player name cannot be empty');
     }
 
-    // STRICT DEFENSE: Never allow known non-Indian / opponent players to be created as Indian players
-    const { isKnownForeignPlayer } = await import('../utils/foreignPlayerGuard');
-    if (isKnownForeignPlayer(trimmedName)) {
-      throw new Error(`[PlayerMatchingService] Cannot create foreign/opponent player '${trimmedName}' as an Indian player.`);
+    // STRICT DEFENSE: Never allow known non-Indian / opponent players to be created as Indian players (unless IPL franchise squad)
+    if (!metadata?.allowForeign) {
+      const { isKnownForeignPlayer } = await import('../utils/foreignPlayerGuard');
+      if (isKnownForeignPlayer(trimmedName)) {
+        throw new Error(`[PlayerMatchingService] Cannot create foreign/opponent player '${trimmedName}' as an Indian player.`);
+      }
     }
 
     let player = await this.findMatchingPlayer(trimmedName, session, userId);
@@ -163,8 +169,8 @@ export class PlayerMatchingService {
       player = await this.playerRepository.create({
         name: trimmedName,
         fullName: metadata?.fullName || '',
-        country: metadata?.country || 'India',
-        nationalTeamId: metadata?.nationalTeamId || 'INT_IND',
+        country: metadata?.country !== undefined ? metadata.country : 'India',
+        nationalTeamId: metadata?.nationalTeamId !== undefined ? metadata.nationalTeamId : 'INT_IND',
         iplTeamId: metadata?.iplTeamId || '',
         aliases: [trimmedName],
         createdBy: userId,
@@ -174,6 +180,8 @@ export class PlayerMatchingService {
         playerId: player._id,
         alias: trimmedName.toLowerCase(),
       }, session).catch(() => {});
+    } else if (metadata?.iplTeamId && !player.iplTeamId) {
+      await this.playerRepository.update(player._id, { iplTeamId: metadata.iplTeamId } as any, session).catch(() => {});
     }
     return player;
   }

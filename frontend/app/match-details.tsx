@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   Alert,
   Platform,
+  Modal,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,6 +35,10 @@ export default function MatchDetailsScreen() {
   const [activeTeamTab, setActiveTeamTab] = useState<'teamA' | 'teamB'>('teamA');
   const [isExporting, setIsExporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [tournamentsList, setTournamentsList] = useState<any[]>([]);
+  const [tourneyModalVisible, setTourneyModalVisible] = useState(false);
+  const [isUpdatingTourney, setIsUpdatingTourney] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (!matchId) {
@@ -156,6 +161,70 @@ export default function MatchDetailsScreen() {
     } finally {
       setIsExporting(false);
     }
+  };
+
+  const handleOpenTournamentPicker = async () => {
+    setTourneyModalVisible(true);
+    try {
+      const res = await api.get('/tournaments');
+      if (res.data?.success && Array.isArray(res.data.data)) {
+        setTournamentsList(res.data.data);
+      }
+    } catch (err) {
+      console.warn('Could not load tournaments:', err);
+    }
+  };
+
+  const handleAssignTournament = async (tournamentId: string | null) => {
+    if (!matchId) return;
+    setIsUpdatingTourney(true);
+    try {
+      const res = await api.patch(`/matches/${matchId}/tournament`, { tournamentId });
+      if (res.data?.success && res.data?.data) {
+        setMatchData(res.data.data);
+        setTourneyModalVisible(false);
+        Alert.alert(
+          'Success',
+          tournamentId
+            ? 'Match linked to tournament & standings updated!'
+            : 'Match unlinked from tournament.'
+        );
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.message || err.message || 'Failed to update tournament link');
+    } finally {
+      setIsUpdatingTourney(false);
+    }
+  };
+
+  const handleDeleteMatch = () => {
+    if (!matchId) return;
+    Alert.alert(
+      'Delete Match',
+      'Kya aap sure hain? Match delete karne par career stats, team stats aur tournament standings recalculate ho jayengi.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setIsDeleting(true);
+            try {
+              const res = await api.delete(`/matches/${matchId}`);
+              if (res.data?.success) {
+                Alert.alert('Deleted', 'Match deleted successfully.', [
+                  { text: 'OK', onPress: () => router.replace('/matches' as any) },
+                ]);
+              }
+            } catch (err: any) {
+              Alert.alert('Error', err.response?.data?.message || err.message || 'Failed to delete match');
+            } finally {
+              setIsDeleting(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   if (isLoading) {
@@ -384,6 +453,15 @@ export default function MatchDetailsScreen() {
               </View>
 
               <View style={[styles.infoRow, { borderBottomColor: colors.border }]}>
+                <Text style={{ color: colors.textMuted, fontSize: 13 }}>Tournament</Text>
+                <TouchableOpacity onPress={handleOpenTournamentPicker} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={[styles.infoVal, { color: matchData.tournamentId ? colors.primary : colors.textMuted, maxWidth: undefined }]} numberOfLines={1}>
+                    {matchData.tournamentId?.name ? `🏆 ${matchData.tournamentId.name}` : 'Standalone (Link →)'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={[styles.infoRow, { borderBottomColor: colors.border }]}>
                 <Text style={{ color: colors.textMuted, fontSize: 13 }}>Format</Text>
                 <Text style={[styles.infoVal, { color: colors.text }]}>
                   {formatStr} ({matchData.overs || 20} Overs)
@@ -445,6 +523,25 @@ export default function MatchDetailsScreen() {
                 </TouchableOpacity>
               </View>
             </Card>
+
+            {/* Danger Zone: Delete Match */}
+            <TouchableOpacity
+              onPress={handleDeleteMatch}
+              disabled={isDeleting}
+              style={{
+                marginTop: 14,
+                paddingVertical: 13,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: colors.error || '#EF4444',
+                backgroundColor: (colors.error || '#EF4444') + '12',
+                alignItems: 'center',
+              }}
+            >
+              <Text style={{ color: colors.error || '#EF4444', fontWeight: '800', fontSize: 14 }}>
+                {isDeleting ? 'Deleting Match...' : '🗑️ Delete This Match'}
+              </Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -618,6 +715,53 @@ export default function MatchDetailsScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* Link Match to Tournament Modal */}
+      <Modal
+        visible={tourneyModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setTourneyModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, maxHeight: '70%', borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900' }}>Link Match to Tournament</Text>
+              <TouchableOpacity onPress={() => setTourneyModalVisible(false)}>
+                <Text style={{ color: colors.textMuted, fontSize: 18, fontWeight: '800' }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            {isUpdatingTourney ? (
+              <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 20 }} />
+            ) : (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <TouchableOpacity
+                  onPress={() => handleAssignTournament(null)}
+                  style={{ paddingVertical: 12, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: !matchData?.tournamentId ? colors.primary : colors.border, marginBottom: 8 }}
+                >
+                  <Text style={{ color: !matchData?.tournamentId ? colors.primary : colors.text, fontWeight: '700' }}>
+                    Friendly / Standalone (No Tournament)
+                  </Text>
+                </TouchableOpacity>
+                {tournamentsList.map((t) => {
+                  const isCurrent = (matchData?.tournamentId?._id || matchData?.tournamentId) === t._id;
+                  return (
+                    <TouchableOpacity
+                      key={t._id}
+                      onPress={() => handleAssignTournament(t._id)}
+                      style={{ paddingVertical: 12, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: isCurrent ? colors.primary : colors.border, backgroundColor: isCurrent ? colors.primary + '15' : 'transparent', marginBottom: 8 }}
+                    >
+                      <Text style={{ color: isCurrent ? colors.primary : colors.text, fontWeight: '800' }}>
+                        🏆 {t.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

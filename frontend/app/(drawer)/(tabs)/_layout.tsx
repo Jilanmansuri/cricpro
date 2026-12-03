@@ -147,12 +147,6 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="tournaments"
-        options={{
-          href: null,
-        }}
-      />
-      <Tabs.Screen
         name="stats"
         options={{
           title: 'Leaderboard',

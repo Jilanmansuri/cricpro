@@ -306,20 +306,64 @@ export class StatsService {
     });
   }
 
+  private doesResultMatchTeam(resultTextLower: string, team: any): boolean {
+    if (!resultTextLower || !team) return false;
+    const candidates = [
+      team.name,
+      team.officialName,
+      team.displayName,
+      team.shortName,
+      team.abbreviation,
+      ...(Array.isArray(team.aliases) ? team.aliases : []),
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map(v => v.trim().toLowerCase());
+
+    // Extract the winner name before " won " or " beat " when present
+    const wonMatch = resultTextLower.match(/^(.+?)\s+(?:won|beat)\b/);
+    const winnerPortion = wonMatch ? wonMatch[1].trim() : resultTextLower;
+
+    for (const alias of candidates) {
+      if (winnerPortion === alias) return true;
+      if (wonMatch && winnerPortion.includes(alias) && alias.length >= 2) return true;
+    }
+
+    for (const alias of candidates) {
+      if (alias.length >= 3 && resultTextLower.includes(`${alias} won`)) return true;
+      if (alias.length >= 3 && resultTextLower.includes(alias)) return true;
+    }
+    return false;
+  }
+
   public async recalculateTournamentPointsTable(tournamentId: Types.ObjectId): Promise<void> {
-    const matches = await this.matchRepository.find({ tournamentId }, {});
+    const matches = await this.matchRepository.find({ tournamentId }, { populate: ['teamA', 'teamB'] });
 
     const teamIds = new Set<string>();
     for (const match of matches) {
-      teamIds.add(match.teamA.toString());
-      teamIds.add(match.teamB.toString());
+      const aId = (match.teamA as any)?._id?.toString() || match.teamA?.toString();
+      const bId = (match.teamB as any)?._id?.toString() || match.teamB?.toString();
+      if (aId) teamIds.add(aId);
+      if (bId) teamIds.add(bId);
     }
+
+    // Remove stale standings rows for teams no longer having matches in this tournament
+    if (teamIds.size === 0) {
+      await this.pointsTableRepository.deleteMany({ tournamentId });
+      return;
+    }
+
+    await this.pointsTableRepository.deleteMany({
+      tournamentId,
+      teamId: { $nin: Array.from(teamIds).map(id => new Types.ObjectId(id)) },
+    });
 
     for (const idStr of teamIds) {
       const teamId = new Types.ObjectId(idStr);
-      const teamMatches = matches.filter(
-        m => m.teamA.toString() === idStr || m.teamB.toString() === idStr
-      );
+      const teamMatches = matches.filter(m => {
+        const aId = (m.teamA as any)?._id?.toString() || m.teamA?.toString();
+        const bId = (m.teamB as any)?._id?.toString() || m.teamB?.toString();
+        return aId === idStr || bId === idStr;
+      });
 
       const team = await this.teamRepository.findById(teamId, undefined);
       if (!team) continue;
@@ -337,63 +381,91 @@ export class StatsService {
 
       for (const match of teamMatches) {
         played++;
-        const isTeamA = match.teamA.toString() === idStr;
+        const aId = (match.teamA as any)?._id?.toString() || match.teamA?.toString();
+        const isTeamA = aId === idStr;
+        const oppTeam = isTeamA ? match.teamB : match.teamA;
         const resultText = (match.result || '').toLowerCase();
-        const teamNameLower = (team.name || '').toLowerCase();
 
-        if (resultText.includes('tie') || resultText.includes('draw')) {
+        const teamWonByText = this.doesResultMatchTeam(resultText, team);
+        const oppWonByText = this.doesResultMatchTeam(resultText, oppTeam);
+
+        if (
+          resultText.includes('tie') ||
+          resultText.includes('draw') ||
+          resultText.includes('no result') ||
+          resultText.includes('abandoned')
+        ) {
           tied++;
           points += 1;
-        } else if (resultText.includes(teamNameLower)) {
+        } else if (teamWonByText && !oppWonByText) {
           won++;
           points += 2;
-        } else {
+        } else if (oppWonByText && !teamWonByText) {
           lost++;
+        } else {
+          // Score-based fallback when result text is ambiguous or uses short codes
+          const myRuns = isTeamA ? (match.teamAScore?.runs || 0) : (match.teamBScore?.runs || 0);
+          const oppRuns = isTeamA ? (match.teamBScore?.runs || 0) : (match.teamAScore?.runs || 0);
+          if (myRuns > oppRuns) {
+            won++;
+            points += 2;
+          } else if (oppRuns > myRuns) {
+            lost++;
+          } else if (myRuns === oppRuns && myRuns > 0) {
+            tied++;
+            points += 1;
+          } else {
+            lost++;
+          }
         }
 
-        const matchOversLimit = match.overs;
+        const matchOversLimit = Number(match.overs) || 20;
+        const aRuns = Number(match.teamAScore?.runs) || 0;
+        const aWkts = Number(match.teamAScore?.wickets) || 0;
+        const aOvers = Number(match.teamAScore?.overs) || 0;
+        const bRuns = Number(match.teamBScore?.runs) || 0;
+        const bWkts = Number(match.teamBScore?.wickets) || 0;
+        const bOvers = Number(match.teamBScore?.overs) || 0;
+
         if (isTeamA) {
-          totalRunsScored += match.teamAScore.runs;
-          const teamAFacedBalls = match.teamAScore.wickets === 10
-            ? matchOversLimit * 6
-            : this.oversToBalls(match.teamAScore.overs);
-          totalOversFaced += teamAFacedBalls / 6;
+          totalRunsScored += aRuns;
+          const teamAFacedBalls = aWkts >= 10 ? matchOversLimit * 6 : this.oversToBalls(aOvers);
+          totalOversFaced += (teamAFacedBalls > 0 ? teamAFacedBalls : matchOversLimit * 6) / 6;
 
-          totalRunsConceded += match.teamBScore.runs;
-          const teamBBalled = match.teamBScore.wickets === 10
-            ? matchOversLimit * 6
-            : this.oversToBalls(match.teamBScore.overs);
-          totalOversBowled += teamBBalled / 6;
+          totalRunsConceded += bRuns;
+          const teamBBalled = bWkts >= 10 ? matchOversLimit * 6 : this.oversToBalls(bOvers);
+          totalOversBowled += (teamBBalled > 0 ? teamBBalled : matchOversLimit * 6) / 6;
         } else {
-          totalRunsScored += match.teamBScore.runs;
-          const teamBFacedBalls = match.teamBScore.wickets === 10
-            ? matchOversLimit * 6
-            : this.oversToBalls(match.teamBScore.overs);
-          totalOversFaced += teamBFacedBalls / 6;
+          totalRunsScored += bRuns;
+          const teamBFacedBalls = bWkts >= 10 ? matchOversLimit * 6 : this.oversToBalls(bOvers);
+          totalOversFaced += (teamBFacedBalls > 0 ? teamBFacedBalls : matchOversLimit * 6) / 6;
 
-          totalRunsConceded += match.teamAScore.runs;
-          const teamABalled = match.teamAScore.wickets === 10
-            ? matchOversLimit * 6
-            : this.oversToBalls(match.teamAScore.overs);
-          totalOversBowled += teamABalled / 6;
+          totalRunsConceded += aRuns;
+          const teamABalled = aWkts >= 10 ? matchOversLimit * 6 : this.oversToBalls(aOvers);
+          totalOversBowled += (teamABalled > 0 ? teamABalled : matchOversLimit * 6) / 6;
         }
       }
 
-      let nrr = 0;
       const battingRate = totalOversFaced > 0 ? totalRunsScored / totalOversFaced : 0;
       const bowlingRate = totalOversBowled > 0 ? totalRunsConceded / totalOversBowled : 0;
-      nrr = parseFloat((battingRate - bowlingRate).toFixed(3));
+      const nrr = parseFloat((battingRate - bowlingRate).toFixed(3));
 
       await this.pointsTableRepository.updateOne(
         { tournamentId, teamId },
         {
-          played,
-          won,
-          lost,
-          tied,
-          nrr,
-          points
-        }
+          $set: {
+            tournamentId,
+            teamId,
+            played,
+            won,
+            lost,
+            tied,
+            nrr,
+            points,
+          },
+        },
+        undefined,
+        true
       );
     }
   }

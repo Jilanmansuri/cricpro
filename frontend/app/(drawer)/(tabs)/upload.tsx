@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator, KeyboardAvoidingView, Platform, Modal } from 'react-native';
 import { useTheme } from '../../../components/Theme';
 import { Button } from '../../../components/Button';
@@ -10,11 +10,20 @@ import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { Swipeable } from 'react-native-gesture-handler';
 import Svg, { Path } from 'react-native-svg';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { ErrorAlertModal } from '../../../components/ErrorAlertModal';
 import { parseApiError, AppErrorInfo } from '../../../utils/errorHelper';
 import StadiumPicker from '../../../components/StadiumPicker';
 import { POPULAR_STADIUM_CHIPS } from '../../../constants/stadiums';
+import { NameMappingModal } from '../../../components/NameMappingModal';
+import {
+  DEFAULT_PLAYER_NAME_MAPPINGS,
+  PlayerNameMappingItem,
+  buildMappingLookup,
+  resolveMappedPlayerName,
+  replaceMappedNamesInText,
+  fetchNameMappings,
+} from '../../../services/nameMappingService';
 
 const TrashIcon = ({ color }: { color: string }) => (
   <Svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -38,7 +47,7 @@ const GalleryIcon = ({ color }: { color: string }) => (
 
 const TABS = ['Scan OCR', 'Details', 'Batting', 'Bowling', 'Review'];
 
-const PlayerAutocomplete = ({ value, onChangeText, players, colors, styles }: any) => {
+const PlayerAutocomplete = ({ value, onChangeText, onBlurTransform, players, colors, styles }: any) => {
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   const filtered = players
@@ -55,7 +64,15 @@ const PlayerAutocomplete = ({ value, onChangeText, players, colors, styles }: an
           setShowSuggestions(true);
         }}
         onFocus={() => setShowSuggestions(true)}
-        onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+        onBlur={() => {
+          if (onBlurTransform && value) {
+            const transformed = onBlurTransform(value);
+            if (transformed && transformed !== value) {
+              onChangeText(transformed);
+            }
+          }
+          setTimeout(() => setShowSuggestions(false), 200);
+        }}
         placeholder="Player Name"
         placeholderTextColor={colors.textMuted}
       />
@@ -75,6 +92,7 @@ const PlayerAutocomplete = ({ value, onChangeText, players, colors, styles }: an
 export default function ManualMatchEntry() {
   const { colors } = useTheme();
   const router = useRouter();
+  const { tournamentId: paramTournamentId } = useLocalSearchParams<{ tournamentId?: string }>();
   const [activeTab, setActiveTab] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const isSavingRef = useRef(false);
@@ -134,6 +152,14 @@ export default function ManualMatchEntry() {
   const [extrasA, setExtrasA] = useState<number>(0);
   const [extrasB, setExtrasB] = useState<number>(0);
   const [dbPlayers, setDbPlayers] = useState<any[]>([]);
+  const [nameMappings, setNameMappings] = useState<PlayerNameMappingItem[]>(DEFAULT_PLAYER_NAME_MAPPINGS);
+  const [mappingModalVisible, setMappingModalVisible] = useState(false);
+  const [tournaments, setTournaments] = useState<any[]>([]);
+  const [quickTourneyModalVisible, setQuickTourneyModalVisible] = useState(false);
+  const [newTourneyName, setNewTourneyName] = useState('');
+  const [isCreatingTourney, setIsCreatingTourney] = useState(false);
+
+  const mappingLookup = useMemo(() => buildMappingLookup(nameMappings), [nameMappings]);
 
   const computedMilestones = useMemo(() => {
     const allBatters = [
@@ -222,12 +248,69 @@ export default function ManualMatchEntry() {
   const [battingInnings, setBattingInnings] = useState<'teamA' | 'teamB'>('teamA');
   const [bowlingInnings, setBowlingInnings] = useState<'teamB' | 'teamA'>('teamB');
 
+  const fetchTournamentsList = useCallback(async () => {
+    try {
+      const res = await api.get('/tournaments');
+      if (res.data?.success && Array.isArray(res.data.data)) {
+        setTournaments(res.data.data);
+      }
+    } catch (err) {
+      console.warn('Could not load tournaments:', err);
+    }
+  }, []);
+
   useEffect(() => {
     api.get('/players?limit=100').then(res => {
       const players = res.data.data;
       setDbPlayers(players || []);
     }).catch(err => console.error(err));
+
+    fetchNameMappings().then(list => {
+      if (Array.isArray(list) && list.length > 0) {
+        setNameMappings(list);
+      }
+    }).catch(() => {});
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchTournamentsList();
+    }, [fetchTournamentsList])
+  );
+
+  useEffect(() => {
+    const incomingId = Array.isArray(paramTournamentId) ? paramTournamentId[0] : paramTournamentId;
+    if (incomingId) {
+      setMatchInfo(prev => ({ ...prev, tournamentId: incomingId }));
+    }
+  }, [paramTournamentId]);
+
+  const handleQuickCreateTournament = async () => {
+    if (!newTourneyName.trim()) {
+      Alert.alert('Required', 'Tournament name enter karein.');
+      return;
+    }
+    setIsCreatingTourney(true);
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const nextMonth = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
+      const res = await api.post('/tournaments', {
+        name: newTourneyName.trim(),
+        startDate: today,
+        endDate: nextMonth,
+      });
+      if (res.data?.success && res.data?.data?._id) {
+        await fetchTournamentsList();
+        setMatchInfo(prev => ({ ...prev, tournamentId: res.data.data._id }));
+        setNewTourneyName('');
+        setQuickTourneyModalVisible(false);
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.message || err.message || 'Failed to create tournament');
+    } finally {
+      setIsCreatingTourney(false);
+    }
+  };
 
   const pickImage = async (fromCamera: boolean) => {
     try {
@@ -319,6 +402,13 @@ export default function ManualMatchEntry() {
           setTeamBLogo(d.matchInfo.teamBLogo || '');
           setTeamAMasterId(d.matchInfo.teamAMasterId || '');
           setTeamBMasterId(d.matchInfo.teamBMasterId || '');
+          const detectedComp = (d.match?.competition || '').trim().toLowerCase();
+          const matchedTourney = detectedComp
+            ? tournaments.find(t =>
+                (t.name || '').toLowerCase().includes(detectedComp) ||
+                detectedComp.includes((t.name || '').toLowerCase())
+              )
+            : null;
           setMatchInfo(prev => ({
             ...prev,
             teamName: d.matchInfo.teamA || d.matchInfo.teamName || prev.teamName,
@@ -326,8 +416,9 @@ export default function ManualMatchEntry() {
             venueName: d.matchInfo.venue || d.matchInfo.venueName || prev.venueName,
             date: d.matchInfo.date || prev.date,
             overs: d.matchInfo.overs ? String(d.matchInfo.overs) : prev.overs,
-            result: d.matchInfo.result || prev.result,
-            mvp: d.matchInfo.mvp || prev.mvp,
+            tournamentId: prev.tournamentId || matchedTourney?._id || '',
+            result: replaceMappedNamesInText(d.matchInfo.result || prev.result || '', mappingLookup),
+            mvp: resolveMappedPlayerName(d.matchInfo.mvp || prev.mvp || '', mappingLookup),
           }));
         }
 
@@ -345,16 +436,16 @@ export default function ManualMatchEntry() {
         if (d.teamABatting && d.teamABatting.length > 0) {
           const formattedBat = d.teamABatting.map((row: any, idx: number) => ({
             id: Date.now().toString() + idx,
-            name: row.name || '',
+            name: resolveMappedPlayerName(row.name || '', mappingLookup),
             outStatus: row.dismissalStatus || row.outStatus || 'out',
             runs: String(row.runs ?? 0),
             balls: String(row.balls ?? 0),
             fours: String(row.fours ?? 0),
             sixes: String(row.sixes ?? 0),
-            dismissalText: row.dismissalText || '',
+            dismissalText: replaceMappedNamesInText(row.dismissalText || '', mappingLookup),
             dismissalType: row.dismissalType || '',
-            fielder: row.fielder || '',
-            bowler: row.bowler || '',
+            fielder: resolveMappedPlayerName(row.fielder || '', mappingLookup),
+            bowler: resolveMappedPlayerName(row.bowler || '', mappingLookup),
           }));
           setBatting(formattedBat);
         }
@@ -363,7 +454,7 @@ export default function ManualMatchEntry() {
         if (d.teamBBowling && d.teamBBowling.length > 0) {
           const formattedBowl = d.teamBBowling.map((row: any, idx: number) => ({
             id: Date.now().toString() + idx + 100,
-            name: row.name || '',
+            name: resolveMappedPlayerName(row.name || '', mappingLookup),
             overs: String(row.overs ?? 0),
             maidens: String(row.maidens ?? 0),
             runs: String(row.runsConceded ?? row.runs ?? 0),
@@ -378,16 +469,16 @@ export default function ManualMatchEntry() {
         if (d.teamBBatting && d.teamBBatting.length > 0) {
           const formattedTBat = d.teamBBatting.map((row: any, idx: number) => ({
             id: 'tb_' + Date.now().toString() + idx,
-            name: row.name || '',
+            name: resolveMappedPlayerName(row.name || '', mappingLookup),
             outStatus: row.dismissalStatus || row.outStatus || 'out',
             runs: String(row.runs ?? 0),
             balls: String(row.balls ?? 0),
             fours: String(row.fours ?? 0),
             sixes: String(row.sixes ?? 0),
-            dismissalText: row.dismissalText || '',
+            dismissalText: replaceMappedNamesInText(row.dismissalText || '', mappingLookup),
             dismissalType: row.dismissalType || '',
-            fielder: row.fielder || '',
-            bowler: row.bowler || '',
+            fielder: resolveMappedPlayerName(row.fielder || '', mappingLookup),
+            bowler: resolveMappedPlayerName(row.bowler || '', mappingLookup),
           }));
           setTeamBBatting(formattedTBat);
         }
@@ -396,7 +487,7 @@ export default function ManualMatchEntry() {
         if (d.teamABowling && d.teamABowling.length > 0) {
           const formattedTBowl = d.teamABowling.map((row: any, idx: number) => ({
             id: 'ta_' + Date.now().toString() + idx + 200,
-            name: row.name || '',
+            name: resolveMappedPlayerName(row.name || '', mappingLookup),
             overs: String(row.overs ?? 0),
             maidens: String(row.maidens ?? 0),
             runs: String(row.runsConceded ?? row.runs ?? 0),
@@ -612,9 +703,12 @@ export default function ManualMatchEntry() {
     const finalResult = matchInfo.result?.trim() || `${matchInfo.teamName || 'Team 1'} vs ${matchInfo.opponentTeam || 'Team 2'}`;
 
     const payload = {
+      tournamentId: matchInfo.tournamentId || undefined,
       matchInfo: {
         ...matchInfo,
-        result: finalResult,
+        tournamentId: matchInfo.tournamentId || undefined,
+        mvp: resolveMappedPlayerName(matchInfo.mvp || '', mappingLookup),
+        result: replaceMappedNamesInText(finalResult, mappingLookup),
         teamAId,
         teamBId,
         teamAMasterId,
@@ -648,10 +742,11 @@ export default function ManualMatchEntry() {
           }
           return {
             ...b,
-            dismissalText: b.dismissalText || '',
+            name: resolveMappedPlayerName(b.name, mappingLookup),
+            dismissalText: replaceMappedNamesInText(b.dismissalText || '', mappingLookup),
             dismissalType: b.dismissalType || '',
-            fielder: b.fielder || '',
-            bowler: b.bowler || '',
+            fielder: resolveMappedPlayerName(b.fielder || '', mappingLookup),
+            bowler: resolveMappedPlayerName(b.bowler || '', mappingLookup),
             fastestFiftyBalls: f50 ? String(f50) : '',
             fastestHundredBalls: f100 ? String(f100) : ''
           };
@@ -659,6 +754,7 @@ export default function ManualMatchEntry() {
       })(),
       myTeamBowling: bowling.filter(b => b.name.trim() !== '').map(b => ({
         ...b,
+        name: resolveMappedPlayerName(b.name, mappingLookup),
         fiveWickets: Number(b.fiveWickets) || (Number(b.wickets) >= 5 ? 1 : 0),
         hattricks: Number(b.hattricks) || 0,
       })),
@@ -676,10 +772,11 @@ export default function ManualMatchEntry() {
           }
           return {
             ...b,
-            dismissalText: b.dismissalText || '',
+            name: resolveMappedPlayerName(b.name, mappingLookup),
+            dismissalText: replaceMappedNamesInText(b.dismissalText || '', mappingLookup),
             dismissalType: b.dismissalType || '',
-            fielder: b.fielder || '',
-            bowler: b.bowler || '',
+            fielder: resolveMappedPlayerName(b.fielder || '', mappingLookup),
+            bowler: resolveMappedPlayerName(b.bowler || '', mappingLookup),
             fastestFiftyBalls: f50 ? String(f50) : '',
             fastestHundredBalls: f100 ? String(f100) : ''
           };
@@ -687,6 +784,7 @@ export default function ManualMatchEntry() {
       })(),
       teamBBowling: bowling.filter(b => b.name.trim() !== '').map(b => ({
         ...b,
+        name: resolveMappedPlayerName(b.name, mappingLookup),
         fiveWickets: Number(b.fiveWickets) || (Number(b.wickets) >= 5 ? 1 : 0),
         hattricks: Number(b.hattricks) || 0,
       })),
@@ -704,10 +802,11 @@ export default function ManualMatchEntry() {
           }
           return {
             ...b,
-            dismissalText: b.dismissalText || '',
+            name: resolveMappedPlayerName(b.name, mappingLookup),
+            dismissalText: replaceMappedNamesInText(b.dismissalText || '', mappingLookup),
             dismissalType: b.dismissalType || '',
-            fielder: b.fielder || '',
-            bowler: b.bowler || '',
+            fielder: resolveMappedPlayerName(b.fielder || '', mappingLookup),
+            bowler: resolveMappedPlayerName(b.bowler || '', mappingLookup),
             fastestFiftyBalls: f50 ? String(f50) : '',
             fastestHundredBalls: f100 ? String(f100) : ''
           };
@@ -715,6 +814,7 @@ export default function ManualMatchEntry() {
       })(),
       teamABowling: teamABowling.filter(b => b.name.trim() !== '').map(b => ({
         ...b,
+        name: resolveMappedPlayerName(b.name, mappingLookup),
         fiveWickets: Number(b.fiveWickets) || (Number(b.wickets) >= 5 ? 1 : 0),
         hattricks: Number(b.hattricks) || 0,
       })),
@@ -854,7 +954,24 @@ export default function ManualMatchEntry() {
         {/* Tab 0: Scan Scorecard */}
         {activeTab === 0 && (
           <View style={styles.tabContent}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Scorecard Image Scanner</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Scorecard Image Scanner</Text>
+              <TouchableOpacity
+                onPress={() => setMappingModalVisible(true)}
+                style={{
+                  backgroundColor: colors.primary + '18',
+                  borderColor: colors.primary + '60',
+                  borderWidth: 1,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 16,
+                }}
+              >
+                <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '800' }}>
+                  🔄 Name Map ({nameMappings.length})
+                </Text>
+              </TouchableOpacity>
+            </View>
             <Text style={{ color: colors.textMuted, fontSize: 13, marginBottom: 18, lineHeight: 18 }}>
               Upload or snap any cricket scorecard screenshot or printout. Our Gemini AI Vision & OCR pipeline extracts teams, innings, batting, bowling, extras, and updates player career records automatically.
             </Text>
@@ -1101,6 +1218,53 @@ export default function ManualMatchEntry() {
               )}
             </View>
 
+            <View style={styles.inputGroup}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <Text style={[styles.label, { color: colors.textMuted, marginBottom: 0 }]}>🏆 Tournament (Optional)</Text>
+                <TouchableOpacity onPress={() => setQuickTourneyModalVisible(true)}>
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>+ New Tournament</Text>
+                </TouchableOpacity>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 2 }}>
+                <TouchableOpacity
+                  onPress={() => setMatchInfo({ ...matchInfo, tournamentId: '' })}
+                  style={{
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 18,
+                    borderWidth: 1,
+                    borderColor: !matchInfo.tournamentId ? colors.primary : colors.border,
+                    backgroundColor: !matchInfo.tournamentId ? colors.primary + '20' : colors.surface,
+                  }}
+                >
+                  <Text style={{ color: !matchInfo.tournamentId ? colors.primary : colors.textMuted, fontSize: 12, fontWeight: '700' }}>
+                    Friendly / Standalone
+                  </Text>
+                </TouchableOpacity>
+                {tournaments.map((t) => {
+                  const selected = matchInfo.tournamentId === t._id;
+                  return (
+                    <TouchableOpacity
+                      key={t._id}
+                      onPress={() => setMatchInfo({ ...matchInfo, tournamentId: t._id })}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 18,
+                        borderWidth: 1,
+                        borderColor: selected ? colors.primary : colors.border,
+                        backgroundColor: selected ? colors.primary : colors.surface,
+                      }}
+                    >
+                      <Text style={{ color: selected ? '#fff' : colors.text, fontSize: 12, fontWeight: '700' }}>
+                        🏆 {t.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
             <StadiumPicker
               label="Venue / Stadium"
               value={matchInfo.venueName}
@@ -1208,7 +1372,7 @@ export default function ManualMatchEntry() {
                         <View style={styles.rowInputs}>
                           <View style={[styles.inputGroup, { flex: 2, zIndex: 10 }]}>
                             <Text style={[styles.label, { color: colors.textMuted }]}>Player Name</Text>
-                            <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateBatsman(b.id, 'name', t)} players={dbPlayers} colors={colors} styles={styles} />
+                            <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateBatsman(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
                           </View>
                           <View style={[styles.inputGroup, { flex: 1 }]}>
                             <Text style={[styles.label, { color: colors.textMuted }]}>Status</Text>
@@ -1349,7 +1513,7 @@ export default function ManualMatchEntry() {
                         <View style={styles.rowInputs}>
                           <View style={[styles.inputGroup, { flex: 2, zIndex: 10 }]}>
                             <Text style={[styles.label, { color: colors.textMuted }]}>Player Name</Text>
-                            <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateTeamBBatsman(b.id, 'name', t)} players={dbPlayers} colors={colors} styles={styles} />
+                            <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateTeamBBatsman(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
                           </View>
                           <View style={[styles.inputGroup, { flex: 1 }]}>
                             <Text style={[styles.label, { color: colors.textMuted }]}>Status</Text>
@@ -1549,7 +1713,7 @@ export default function ManualMatchEntry() {
                       <Card style={styles.rowCard}>
                         <View style={[styles.inputGroup, { zIndex: 10 }]}>
                           <Text style={[styles.label, { color: colors.textMuted }]}>Bowler Name</Text>
-                          <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateBowler(b.id, 'name', t)} players={dbPlayers} colors={colors} styles={styles} />
+                          <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateBowler(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
                         </View>
                         <View style={styles.rowInputs}>
                           <View style={[styles.inputGroup, { flex: 1 }]}>
@@ -1597,7 +1761,7 @@ export default function ManualMatchEntry() {
                       <Card style={styles.rowCard}>
                         <View style={[styles.inputGroup, { zIndex: 10 }]}>
                           <Text style={[styles.label, { color: colors.textMuted }]}>Bowler Name</Text>
-                          <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateTeamABowler(b.id, 'name', t)} players={dbPlayers} colors={colors} styles={styles} />
+                          <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateTeamABowler(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
                         </View>
                         <View style={styles.rowInputs}>
                           <View style={[styles.inputGroup, { flex: 1 }]}>
@@ -1634,6 +1798,11 @@ export default function ManualMatchEntry() {
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Review Match & Career Sync</Text>
             <Card style={styles.summaryCard}>
               <Text style={[styles.summaryTitle, { color: colors.text }]}>{matchInfo.teamName || 'Team 1'} vs {matchInfo.opponentTeam || 'Team 2'}</Text>
+              {matchInfo.tournamentId ? (
+                <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12, marginBottom: 4 }}>
+                  🏆 Tournament: {tournaments.find(t => t._id === matchInfo.tournamentId)?.name || 'Selected Tournament'}
+                </Text>
+              ) : null}
               <Text style={{ color: colors.textMuted }}>Date: {matchInfo.date} | Venue: {matchInfo.venueName || 'N/A'}</Text>
               <Text style={{ color: colors.textMuted }}>Result: {matchInfo.result || 'In progress'}</Text>
               {matchInfo.mvp ? (
@@ -2117,6 +2286,58 @@ export default function ManualMatchEntry() {
         error={activeError}
         onClose={() => setShowErrorModal(false)}
       />
+
+      {/* WCC2 / Custom Player Name Auto-Mapping Modal */}
+      <NameMappingModal
+        visible={mappingModalVisible}
+        onClose={() => setMappingModalVisible(false)}
+        onMappingsUpdated={(updated) => setNameMappings(updated)}
+      />
+
+      {/* Quick Create Tournament Modal */}
+      <Modal
+        visible={quickTourneyModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setQuickTourneyModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 20 }}>
+          <View style={{ backgroundColor: colors.surface, borderRadius: 16, padding: 18, borderWidth: 1, borderColor: colors.border }}>
+            <Text style={{ color: colors.text, fontSize: 17, fontWeight: '900', marginBottom: 6 }}>
+              🏆 Create Tournament
+            </Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12, marginBottom: 14 }}>
+              Tournament create hote hi ye match uski Points Table aur Orange/Purple Cap me count hoga.
+            </Text>
+            <TextInput
+              style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border, marginBottom: 14 }]}
+              placeholder="e.g. IPL 2026, World Cup 2026"
+              placeholderTextColor={colors.textMuted}
+              value={newTourneyName}
+              onChangeText={setNewTourneyName}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={{ flex: 1, height: 42, borderRadius: 10, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center' }}
+                onPress={() => setQuickTourneyModalVisible(false)}
+              >
+                <Text style={{ color: colors.textMuted, fontWeight: '700' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ flex: 1, height: 42, borderRadius: 10, backgroundColor: colors.primary, justifyContent: 'center', alignItems: 'center' }}
+                onPress={handleQuickCreateTournament}
+                disabled={isCreatingTourney}
+              >
+                {isCreatingTourney ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={{ color: '#fff', fontWeight: '800' }}>Create & Link</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
