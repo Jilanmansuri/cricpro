@@ -8,46 +8,69 @@ export class TeamRepository extends BaseRepository<ITeam> {
     super(Team);
   }
 
+  private buildOwnerOrMasterFilter(baseFilter: any, userId?: any): any {
+    if (!userId) return baseFilter;
+    return {
+      ...baseFilter,
+      $or: [
+        { createdBy: userId },
+        { createdBy: null },
+        { createdBy: { $exists: false } },
+      ],
+    };
+  }
+
+  private escapeRegex(val: string): string {
+    return val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
   async findByName(name: string, session?: ClientSession, userId?: any): Promise<ITeam | null> {
     if (!name || !name.trim()) return null;
-    const filter: any = {
-      $or: [
-        { name: { $regex: new RegExp(`^${name.trim()}$`, 'i') } },
-        { officialName: { $regex: new RegExp(`^${name.trim()}$`, 'i') } },
-        { displayName: { $regex: new RegExp(`^${name.trim()}$`, 'i') } },
-        { shortName: { $regex: new RegExp(`^${name.trim()}$`, 'i') } },
-      ]
-    };
-    if (userId) filter.createdBy = userId;
-    return await this.model.findOne(filter).session(session || null).exec();
+    const escaped = this.escapeRegex(name.trim());
+    const nameOr = [
+      { name: { $regex: new RegExp(`^${escaped}$`, 'i') } },
+      { officialName: { $regex: new RegExp(`^${escaped}$`, 'i') } },
+      { displayName: { $regex: new RegExp(`^${escaped}$`, 'i') } },
+      { shortName: { $regex: new RegExp(`^${escaped}$`, 'i') } },
+    ];
+    if (userId) {
+      const userOwned = await this.model.findOne({ $or: nameOr, createdBy: userId }).session(session || null).exec();
+      if (userOwned) return userOwned;
+    }
+    return await this.model.findOne(this.buildOwnerOrMasterFilter({ $or: nameOr }, userId)).session(session || null).exec();
   }
 
   async findByTeamId(teamId: string, session?: ClientSession, userId?: any): Promise<ITeam | null> {
     if (!teamId || !teamId.trim()) return null;
-    const filter: any = {
-      teamId: { $regex: new RegExp(`^${teamId.trim()}$`, 'i') }
-    };
-    if (userId) filter.createdBy = userId;
-    return await this.model.findOne(filter).session(session || null).exec();
+    const escaped = this.escapeRegex(teamId.trim());
+    const base = { teamId: { $regex: new RegExp(`^${escaped}$`, 'i') } };
+    if (userId) {
+      const userOwned = await this.model.findOne({ ...base, createdBy: userId }).session(session || null).exec();
+      if (userOwned) return userOwned;
+    }
+    return await this.model.findOne(this.buildOwnerOrMasterFilter(base, userId)).session(session || null).exec();
   }
 
   async findByAbbreviation(abbr: string, session?: ClientSession, userId?: any): Promise<ITeam | null> {
     if (!abbr || !abbr.trim()) return null;
-    const filter: any = {
-      abbreviation: { $regex: new RegExp(`^${abbr.trim()}$`, 'i') }
-    };
-    if (userId) filter.createdBy = userId;
-    return await this.model.findOne(filter).session(session || null).exec();
+    const escaped = this.escapeRegex(abbr.trim());
+    const base = { abbreviation: { $regex: new RegExp(`^${escaped}$`, 'i') } };
+    if (userId) {
+      const userOwned = await this.model.findOne({ ...base, createdBy: userId }).session(session || null).exec();
+      if (userOwned) return userOwned;
+    }
+    return await this.model.findOne(this.buildOwnerOrMasterFilter(base, userId)).session(session || null).exec();
   }
 
   async findByAlias(alias: string, session?: ClientSession, userId?: any): Promise<ITeam | null> {
     if (!alias || !alias.trim()) return null;
     const clean = alias.trim().toLowerCase();
-    const filter: any = {
-      aliases: clean
-    };
-    if (userId) filter.createdBy = userId;
-    return await this.model.findOne(filter).session(session || null).exec();
+    const base = { aliases: clean };
+    if (userId) {
+      const userOwned = await this.model.findOne({ ...base, createdBy: userId }).session(session || null).exec();
+      if (userOwned) return userOwned;
+    }
+    return await this.model.findOne(this.buildOwnerOrMasterFilter(base, userId)).session(session || null).exec();
   }
 
   async upsertMasterTeam(teamData: Partial<ITeam>, session?: ClientSession): Promise<ITeam> {

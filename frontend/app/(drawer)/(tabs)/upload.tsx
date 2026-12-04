@@ -17,10 +17,14 @@ import StadiumPicker from '../../../components/StadiumPicker';
 import { POPULAR_STADIUM_CHIPS } from '../../../constants/stadiums';
 import { NameMappingModal } from '../../../components/NameMappingModal';
 import {
-  DEFAULT_PLAYER_NAME_MAPPINGS,
+  ALL_DEFAULT_MAPPINGS,
+  CSK_DEFAULT_TEAM_NAME,
+  CSK_DEFAULT_MASTER_ID,
   PlayerNameMappingItem,
   buildMappingLookup,
+  buildTeamMappingLookup,
   resolveMappedPlayerName,
+  resolveMappedTeamName,
   replaceMappedNamesInText,
   fetchNameMappings,
 } from '../../../services/nameMappingService';
@@ -106,7 +110,7 @@ export default function ManualMatchEntry() {
   const [teamBId, setTeamBId] = useState<string | null>(null);
   const [teamALogo, setTeamALogo] = useState<string>('');
   const [teamBLogo, setTeamBLogo] = useState<string>('');
-  const [teamAMasterId, setTeamAMasterId] = useState<string>('');
+  const [teamAMasterId, setTeamAMasterId] = useState<string>(CSK_DEFAULT_MASTER_ID);
   const [teamBMasterId, setTeamBMasterId] = useState<string>('');
   const [teamACandidates, setTeamACandidates] = useState<any[]>([]);
   const [teamBCandidates, setTeamBCandidates] = useState<any[]>([]);
@@ -128,7 +132,7 @@ export default function ManualMatchEntry() {
 
   const [matchInfo, setMatchInfo] = useState({
     date: new Date().toISOString().split('T')[0],
-    teamName: '',
+    teamName: CSK_DEFAULT_TEAM_NAME,
     opponentTeam: '',
     venueName: '',
     tournamentId: '',
@@ -152,14 +156,16 @@ export default function ManualMatchEntry() {
   const [extrasA, setExtrasA] = useState<number>(0);
   const [extrasB, setExtrasB] = useState<number>(0);
   const [dbPlayers, setDbPlayers] = useState<any[]>([]);
-  const [nameMappings, setNameMappings] = useState<PlayerNameMappingItem[]>(DEFAULT_PLAYER_NAME_MAPPINGS);
+  const [nameMappings, setNameMappings] = useState<PlayerNameMappingItem[]>(ALL_DEFAULT_MAPPINGS);
   const [mappingModalVisible, setMappingModalVisible] = useState(false);
   const [tournaments, setTournaments] = useState<any[]>([]);
   const [quickTourneyModalVisible, setQuickTourneyModalVisible] = useState(false);
   const [newTourneyName, setNewTourneyName] = useState('');
   const [isCreatingTourney, setIsCreatingTourney] = useState(false);
+  const [cskTeamMaster, setCskTeamMaster] = useState<{ id: string | null; logo: string }>({ id: null, logo: '' });
 
   const mappingLookup = useMemo(() => buildMappingLookup(nameMappings), [nameMappings]);
+  const teamMappingLookup = useMemo(() => buildTeamMappingLookup(nameMappings), [nameMappings]);
 
   const computedMilestones = useMemo(() => {
     const allBatters = [
@@ -268,6 +274,20 @@ export default function ManualMatchEntry() {
     fetchNameMappings().then(list => {
       if (Array.isArray(list) && list.length > 0) {
         setNameMappings(list);
+      }
+    }).catch(() => {});
+
+    api.get('/teams?search=Chennai').then(res => {
+      const list = res.data?.data || [];
+      const csk = list.find((t: any) =>
+        t.teamId === 'IPL_CSK' ||
+        (t.name || '').toLowerCase().includes('chennai')
+      );
+      if (csk) {
+        setCskTeamMaster({ id: csk._id, logo: csk.logoUrl || csk.logo || '' });
+        setTeamAId(prev => prev || csk._id);
+        setTeamAMasterId(prev => prev || csk.teamId || CSK_DEFAULT_MASTER_ID);
+        setTeamALogo(prev => prev || csk.logoUrl || csk.logo || '');
       }
     }).catch(() => {});
   }, []);
@@ -409,17 +429,31 @@ export default function ManualMatchEntry() {
                 detectedComp.includes((t.name || '').toLowerCase())
               )
             : null;
-          setMatchInfo(prev => ({
-            ...prev,
-            teamName: d.matchInfo.teamA || d.matchInfo.teamName || prev.teamName,
-            opponentTeam: d.matchInfo.teamB || d.matchInfo.opponentTeam || prev.opponentTeam,
-            venueName: d.matchInfo.venue || d.matchInfo.venueName || prev.venueName,
-            date: d.matchInfo.date || prev.date,
-            overs: d.matchInfo.overs ? String(d.matchInfo.overs) : prev.overs,
-            tournamentId: prev.tournamentId || matchedTourney?._id || '',
-            result: replaceMappedNamesInText(d.matchInfo.result || prev.result || '', mappingLookup),
-            mvp: resolveMappedPlayerName(d.matchInfo.mvp || prev.mvp || '', mappingLookup),
-          }));
+          const mappedTeamA = resolveMappedTeamName(
+            d.matchInfo.teamA || d.matchInfo.teamName || '',
+            teamMappingLookup
+          ) || CSK_DEFAULT_TEAM_NAME;
+          const mappedTeamB = resolveMappedTeamName(
+            d.matchInfo.teamB || d.matchInfo.opponentTeam || '',
+            teamMappingLookup
+          );
+          setMatchInfo(prev => {
+            const mappedResultWithTeams = replaceMappedNamesInText(
+              d.matchInfo.result || prev.result || '',
+              teamMappingLookup
+            );
+            return {
+              ...prev,
+              teamName: mappedTeamA,
+              opponentTeam: mappedTeamB || prev.opponentTeam,
+              venueName: d.matchInfo.venue || d.matchInfo.venueName || prev.venueName,
+              date: d.matchInfo.date || prev.date,
+              overs: d.matchInfo.overs ? String(d.matchInfo.overs) : prev.overs,
+              tournamentId: prev.tournamentId || matchedTourney?._id || '',
+              result: replaceMappedNamesInText(mappedResultWithTeams, mappingLookup),
+              mvp: resolveMappedPlayerName(d.matchInfo.mvp || prev.mvp || '', mappingLookup),
+            };
+          });
         }
 
         if (d.teamAResolution) {
@@ -700,15 +734,29 @@ export default function ManualMatchEntry() {
       return s && !['not out', 'not_out', 'dnb', 'did not bat'].includes(s);
     }).length;
 
-    const finalResult = matchInfo.result?.trim() || `${matchInfo.teamName || 'Team 1'} vs ${matchInfo.opponentTeam || 'Team 2'}`;
+    const mappedTeam1Name = resolveMappedTeamName(
+      matchInfo.teamName || CSK_DEFAULT_TEAM_NAME,
+      teamMappingLookup
+    ) || CSK_DEFAULT_TEAM_NAME;
+    const mappedTeam2Name = resolveMappedTeamName(
+      matchInfo.opponentTeam || '',
+      teamMappingLookup
+    );
+    const finalResult = matchInfo.result?.trim() || `${mappedTeam1Name} vs ${mappedTeam2Name || 'Team 2'}`;
+    const resultMapped = replaceMappedNamesInText(
+      replaceMappedNamesInText(finalResult, teamMappingLookup),
+      mappingLookup
+    );
 
     const payload = {
       tournamentId: matchInfo.tournamentId || undefined,
       matchInfo: {
         ...matchInfo,
+        teamName: mappedTeam1Name,
+        opponentTeam: mappedTeam2Name,
         tournamentId: matchInfo.tournamentId || undefined,
         mvp: resolveMappedPlayerName(matchInfo.mvp || '', mappingLookup),
-        result: replaceMappedNamesInText(finalResult, mappingLookup),
+        result: resultMapped,
         teamAId,
         teamBId,
         teamAMasterId,
@@ -843,7 +891,7 @@ export default function ManualMatchEntry() {
             onPress: () => {
               setMatchInfo({
                 date: new Date().toISOString().split('T')[0],
-                teamName: '',
+                teamName: CSK_DEFAULT_TEAM_NAME,
                 opponentTeam: '',
                 venueName: '',
                 tournamentId: '',
@@ -852,11 +900,11 @@ export default function ManualMatchEntry() {
                 result: '',
                 mvp: '',
               });
-              setTeamAId(null);
+              setTeamAId(cskTeamMaster.id);
               setTeamBId(null);
-              setTeamALogo('');
+              setTeamALogo(cskTeamMaster.logo);
               setTeamBLogo('');
-              setTeamAMasterId('');
+              setTeamAMasterId(CSK_DEFAULT_MASTER_ID);
               setTeamBMasterId('');
               setTeamACandidates([]);
               setTeamBCandidates([]);
@@ -1140,17 +1188,45 @@ export default function ManualMatchEntry() {
 
             <View style={styles.inputGroup}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <Text style={[styles.label, { color: colors.textMuted }]}>Team 1 (My Team)</Text>
-                {teamAMasterId ? (
-                  <View style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 4 }}>
-                    <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>Master ID: {teamAMasterId}</Text>
-                  </View>
-                ) : null}
+                <Text style={[styles.label, { color: colors.textMuted }]}>Team 1 (My Team • CSK)</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {matchInfo.teamName !== CSK_DEFAULT_TEAM_NAME && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setMatchInfo(prev => ({ ...prev, teamName: CSK_DEFAULT_TEAM_NAME }));
+                        setTeamAId(cskTeamMaster.id);
+                        setTeamAMasterId(CSK_DEFAULT_MASTER_ID);
+                        setTeamALogo(cskTeamMaster.logo);
+                        setTeamANeedsReview(false);
+                      }}
+                      style={{ backgroundColor: '#F59E0B22', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 4 }}
+                    >
+                      <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '800' }}>Reset to CSK</Text>
+                    </TouchableOpacity>
+                  )}
+                  {teamAMasterId ? (
+                    <View style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 4 }}>
+                      <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>Master ID: {teamAMasterId}</Text>
+                    </View>
+                  ) : null}
+                </View>
               </View>
-              <TextInput style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: teamANeedsReview ? '#ff9500' : colors.border }]} value={matchInfo.teamName} onChangeText={t => {
-                setMatchInfo({ ...matchInfo, teamName: t });
-                setTeamANeedsReview(false);
-              }} placeholder="e.g. India" placeholderTextColor={colors.textMuted} />
+              <TextInput
+                style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: teamANeedsReview ? '#ff9500' : colors.border }]}
+                value={matchInfo.teamName}
+                onChangeText={t => {
+                  setMatchInfo({ ...matchInfo, teamName: t });
+                  setTeamANeedsReview(false);
+                }}
+                onBlur={() => {
+                  const mapped = resolveMappedTeamName(matchInfo.teamName || CSK_DEFAULT_TEAM_NAME, teamMappingLookup);
+                  if (mapped !== matchInfo.teamName) {
+                    setMatchInfo(prev => ({ ...prev, teamName: mapped }));
+                  }
+                }}
+                placeholder="Chennai Super Kings"
+                placeholderTextColor={colors.textMuted}
+              />
 
               {teamANeedsReview && teamACandidates.length > 0 && (
                 <View style={{ marginTop: 6 }}>
@@ -1187,10 +1263,22 @@ export default function ManualMatchEntry() {
                   </View>
                 ) : null}
               </View>
-              <TextInput style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: teamBNeedsReview ? '#ff9500' : colors.border }]} value={matchInfo.opponentTeam} onChangeText={t => {
-                setMatchInfo({ ...matchInfo, opponentTeam: t });
-                setTeamBNeedsReview(false);
-              }} placeholder="e.g. Australia" placeholderTextColor={colors.textMuted} />
+              <TextInput
+                style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: teamBNeedsReview ? '#ff9500' : colors.border }]}
+                value={matchInfo.opponentTeam}
+                onChangeText={t => {
+                  setMatchInfo({ ...matchInfo, opponentTeam: t });
+                  setTeamBNeedsReview(false);
+                }}
+                onBlur={() => {
+                  const mapped = resolveMappedTeamName(matchInfo.opponentTeam, teamMappingLookup);
+                  if (mapped !== matchInfo.opponentTeam) {
+                    setMatchInfo(prev => ({ ...prev, opponentTeam: mapped }));
+                  }
+                }}
+                placeholder="e.g. Mumbai Indians (or MUM, RCB)"
+                placeholderTextColor={colors.textMuted}
+              />
 
               {teamBNeedsReview && teamBCandidates.length > 0 && (
                 <View style={{ marginTop: 6 }}>

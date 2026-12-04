@@ -94,6 +94,45 @@ async function runTests() {
   assert(result.replacedCount > 0, 'Expected replacedCount > 0');
 
   console.log(`✓ Full scorecard payload transformation passed (${result.replacedCount} replacements).`);
+
+  // 3. Team Name Auto-Mapping (WCC2 / Short Names -> Real Teams)
+  const { teamLookup } = await service.getMergedMappings(undefined, 'team');
+  const teamPairs: Array<[string, string]> = [
+    ['CHE', 'Chennai Super Kings'],
+    ['Chennai Lions', 'Chennai Super Kings'],
+    ['Madras', 'Chennai Super Kings'],
+    ['MUM', 'Mumbai Indians'],
+    ['Mumbai Champs', 'Mumbai Indians'],
+    ['BLR', 'Royal Challengers Bengaluru'],
+    ['KOL', 'Kolkata Knight Riders'],
+    ['DEL', 'Delhi Capitals'],
+    ['HYD', 'Sunrisers Hyderabad'],
+    ['RAJ', 'Rajasthan Royals'],
+    ['PUN', 'Punjab Kings'],
+    ['GUJ', 'Gujarat Titans'],
+    ['LCK', 'Lucknow Super Giants'],
+  ];
+  for (const [left, right] of teamPairs) {
+    assert.strictEqual(service.resolveTeamName(left, teamLookup), right, `Expected team ${left} -> ${right}`);
+  }
+
+  const wccTeamPayload = await service.applyMappingsToPayload({
+    match: {
+      teamA: 'Mumbai Champs',
+      teamB: 'Chennai Lions',
+      result: { text: 'Chennai Lions won by 15 runs', winner: 'Chennai Lions' },
+    },
+    innings: [
+      { inningsNumber: 1, battingTeam: 'CHE', bowlingTeam: 'MUM', batters: [], bowlers: [] },
+    ],
+  });
+  assert.strictEqual(wccTeamPayload.payload.match.teamA, 'Mumbai Indians');
+  assert.strictEqual(wccTeamPayload.payload.match.teamB, 'Chennai Super Kings');
+  assert.strictEqual(wccTeamPayload.payload.match.result.winner, 'Chennai Super Kings');
+  assert.strictEqual(wccTeamPayload.payload.match.result.text, 'Chennai Super Kings won by 15 runs');
+  assert.strictEqual(wccTeamPayload.payload.innings[0].battingTeam, 'Chennai Super Kings');
+  assert.strictEqual(wccTeamPayload.payload.innings[0].bowlingTeam, 'Mumbai Indians');
+  console.log('✓ Team name auto-mapping (WCC2/Short -> Real IPL Teams) passed.');
   console.log('ALL NAME MAPPING TESTS PASSED!');
 }
 

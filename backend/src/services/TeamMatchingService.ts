@@ -1,4 +1,5 @@
 import { TeamRepository } from '../repositories/TeamRepository';
+import { NameMappingService } from './NameMappingService';
 import { ITeam } from '../types';
 import mongoose from 'mongoose';
 
@@ -27,16 +28,16 @@ const COMMON_TEAM_ALIASES: Record<string, string[]> = {
   'sri lanka': ['sl', 'srilanka', 'lions'],
   'bangladesh': ['ban', 'tigers'],
   'afghanistan': ['afg', 'afghan'],
-  'chennai super kings': ['csk', 'super kings', 'whistle podu'],
-  'mumbai indians': ['mi', 'mumbai'],
-  'royal challengers bangalore': ['rcb', 'royal challengers bengaluru', 'bengaluru'],
-  'kolkata knight riders': ['kkr', 'kolkata'],
-  'delhi capitals': ['dc', 'delhi daredevils', 'delhi'],
-  'sunrisers hyderabad': ['srh', 'hyderabad'],
-  'rajasthan royals': ['rr', 'rajasthan'],
-  'punjab kings': ['pbks', 'kxip', 'kings xi punjab', 'punjab'],
-  'gujarat titans': ['gt', 'titans'],
-  'lucknow super giants': ['lsg', 'super giants']
+  'chennai super kings': ['csk', 'che', 'chennai', 'super kings', 'whistle podu', 'chennai lions', 'chennai kings', 'chennai warriors', 'chepauk', 'madras', 'madras lions', 'mds'],
+  'mumbai indians': ['mi', 'mum', 'mumbai', 'mumbai champs', 'mumbai warriors', 'mumbai titans', 'bombay', 'bom'],
+  'royal challengers bengaluru': ['rcb', 'blr', 'royal challengers bangalore', 'bangalore', 'bengaluru', 'royal challengers', 'bangalore challengers', 'bangalore blasters', 'bangalore royals'],
+  'kolkata knight riders': ['kkr', 'kol', 'kolkata', 'kolkata knights', 'kolkata riders', 'knight riders', 'calcutta'],
+  'delhi capitals': ['dc', 'del', 'dd', 'delhi daredevils', 'delhi', 'delhi devils', 'delhi lions'],
+  'sunrisers hyderabad': ['srh', 'hyd', 'hyderabad', 'sunrisers', 'hyderabad eagles', 'hyderabad sunrisers', 'deccan', 'deccan chargers'],
+  'rajasthan royals': ['rr', 'raj', 'rajasthan', 'jaipur', 'rajasthan kings', 'royals'],
+  'punjab kings': ['pbks', 'pun', 'kxip', 'kings xi punjab', 'kings xi', 'punjab', 'punjab lions', 'mohali'],
+  'gujarat titans': ['gt', 'guj', 'titans', 'gujarat', 'gujarat giants', 'gujarat lions', 'ahmedabad'],
+  'lucknow super giants': ['lsg', 'lck', 'lkn', 'super giants', 'lucknow', 'lucknow giants', 'lucknow nawabs']
 };
 
 export class TeamMatchingService {
@@ -125,7 +126,17 @@ export class TeamMatchingService {
       };
     }
 
-    const rawTrimmed = rawName.trim();
+    // Apply WCC2 / Custom Team Name Mapping first
+    let mappedInput = rawName.trim();
+    try {
+      const mappingService = new NameMappingService();
+      const { teamLookup } = await mappingService.getMergedMappings(userId, 'team');
+      mappedInput = mappingService.resolveTeamName(mappedInput, teamLookup);
+    } catch {
+      // ignore fallback
+    }
+
+    const rawTrimmed = mappedInput;
     const normalizedInput = this.normalizeString(rawTrimmed);
     const ocrCorrectedInput = this.normalizeString(this.normalizeOcrErrors(rawTrimmed));
 
@@ -178,8 +189,10 @@ export class TeamMatchingService {
       };
     }
 
-    // 2. Scan all existing teams from Team Master for deep matching
-    const teamFilter = userId ? { createdBy: userId } : {};
+    // 2. Scan all existing teams from Team Master for deep matching (user-owned + global master teams)
+    const teamFilter = userId
+      ? { $or: [{ createdBy: userId }, { createdBy: null }, { createdBy: { $exists: false } }] }
+      : {};
     const allTeams = await this.teamRepository.find(teamFilter, { session });
     const candidatesMap = new Map<string, TeamCandidate>();
 

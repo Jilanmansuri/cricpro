@@ -2107,9 +2107,10 @@ export const getPlayerRankings = async (req: Request, res: Response): Promise<vo
 export const getPlayerNameMappings = async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as any).user?._id;
+    const mappingType = req.query.type === 'team' ? 'team' : req.query.type === 'player' ? 'player' : undefined;
     const { NameMappingService } = await import('../services/NameMappingService');
     const service = new NameMappingService();
-    const { entries } = await service.getMergedMappings(userId);
+    const { entries } = await service.getMergedMappings(userId, mappingType);
     res.json({
       success: true,
       data: entries,
@@ -2122,9 +2123,10 @@ export const getPlayerNameMappings = async (req: Request, res: Response): Promis
 export const upsertPlayerNameMapping = async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as any).user?._id;
+    const mappingType: 'player' | 'team' = req.body.mappingType === 'team' ? 'team' : 'player';
     const rawSource = String(req.body.sourceName || req.body.rawSourceName || '').trim();
     const targetName = String(req.body.targetName || '').trim();
-    const teamTag = String(req.body.teamTag || 'Custom').trim();
+    const teamTag = String(req.body.teamTag || (mappingType === 'team' ? 'Team' : 'Custom')).trim();
 
     if (!rawSource || !targetName) {
       res.status(400).json({ success: false, message: 'Both sourceName (left) and targetName (right) are required.' });
@@ -2136,9 +2138,10 @@ export const upsertPlayerNameMapping = async (req: Request, res: Response): Prom
     const normalizedSource = NameMappingService.normalizeKey(rawSource);
 
     const saved = await PlayerNameMapping.findOneAndUpdate(
-      { sourceName: normalizedSource, createdBy: userId || null },
+      { mappingType, sourceName: normalizedSource, createdBy: userId || null },
       {
         $set: {
+          mappingType,
           sourceName: normalizedSource,
           rawSourceName: rawSource,
           targetName,
@@ -2164,6 +2167,7 @@ export const bulkUpsertPlayerNameMappings = async (req: Request, res: Response):
   try {
     const userId = (req as any).user?._id;
     const items = Array.isArray(req.body.mappings) ? req.body.mappings : [];
+    const defaultType: 'player' | 'team' = req.body.mappingType === 'team' ? 'team' : 'player';
     if (items.length === 0) {
       res.status(400).json({ success: false, message: 'mappings array is required.' });
       return;
@@ -2174,16 +2178,18 @@ export const bulkUpsertPlayerNameMappings = async (req: Request, res: Response):
 
     let savedCount = 0;
     for (const item of items) {
+      const mappingType: 'player' | 'team' = item.mappingType === 'team' ? 'team' : defaultType;
       const rawSource = String(item.sourceName || item.rawSourceName || '').trim();
       const targetName = String(item.targetName || '').trim();
-      const teamTag = String(item.teamTag || req.body.teamTag || 'Custom').trim();
+      const teamTag = String(item.teamTag || req.body.teamTag || (mappingType === 'team' ? 'Team' : 'Custom')).trim();
       if (!rawSource || !targetName) continue;
 
       const normalizedSource = NameMappingService.normalizeKey(rawSource);
       await PlayerNameMapping.findOneAndUpdate(
-        { sourceName: normalizedSource, createdBy: userId || null },
+        { mappingType, sourceName: normalizedSource, createdBy: userId || null },
         {
           $set: {
+            mappingType,
             sourceName: normalizedSource,
             rawSourceName: rawSource,
             targetName,
@@ -2201,7 +2207,7 @@ export const bulkUpsertPlayerNameMappings = async (req: Request, res: Response):
     const { entries } = await service.getMergedMappings(userId);
     res.json({
       success: true,
-      message: `${savedCount} player name mappings saved.`,
+      message: `${savedCount} name mappings saved.`,
       data: entries,
     });
   } catch (error: any) {

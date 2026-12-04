@@ -1,10 +1,11 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
 export interface IPlayerNameMapping extends Document {
+  mappingType: 'player' | 'team';
   sourceName: string; // normalized lowercase key without punctuation
-  rawSourceName: string; // display form e.g. "M Darshan"
-  targetName: string; // mapped real name e.g. "Sanju Samson"
-  teamTag?: string; // e.g. "CSK", "WCC2", "Custom"
+  rawSourceName: string; // display form e.g. "M Darshan" or "Chennai Lions"
+  targetName: string; // mapped real name e.g. "Sanju Samson" or "Chennai Super Kings"
+  teamTag?: string; // e.g. "CSK", "IPL", "WCC2", "Custom"
   isDefault?: boolean;
   isActive: boolean;
   createdBy?: Types.ObjectId | null;
@@ -14,6 +15,12 @@ export interface IPlayerNameMapping extends Document {
 
 const PlayerNameMappingSchema = new Schema<IPlayerNameMapping>(
   {
+    mappingType: {
+      type: String,
+      enum: ['player', 'team'],
+      default: 'player',
+      index: true,
+    },
     sourceName: {
       type: String,
       required: true,
@@ -56,7 +63,7 @@ const PlayerNameMappingSchema = new Schema<IPlayerNameMapping>(
   }
 );
 
-PlayerNameMappingSchema.index({ sourceName: 1, createdBy: 1 }, { unique: true });
+PlayerNameMappingSchema.index({ mappingType: 1, sourceName: 1, createdBy: 1 }, { unique: true });
 
 export const PlayerNameMapping = model<IPlayerNameMapping>(
   'PlayerNameMapping',

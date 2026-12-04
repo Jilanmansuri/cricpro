@@ -3,6 +3,7 @@ import { PlayerNameMapping } from '../models/PlayerNameMapping';
 
 export interface NameMappingEntry {
   _id?: string;
+  mappingType: 'player' | 'team';
   sourceName: string;
   rawSourceName: string;
   targetName: string;
@@ -34,11 +35,116 @@ export const DEFAULT_PLAYER_NAME_MAPPINGS: Array<{
   { rawSourceName: 'K Tariqb', targetName: 'Akeal Hosein', teamTag: 'CSK' },
 ];
 
+/**
+ * Built-in WCC2 / Scorecard Team Names -> Real IPL & International Team Names.
+ */
+export const DEFAULT_TEAM_NAME_MAPPINGS: Array<{
+  rawSourceName: string;
+  targetName: string;
+  teamTag: string;
+}> = [
+  // Chennai Super Kings
+  { rawSourceName: 'Chennai', targetName: 'Chennai Super Kings', teamTag: 'IPL' },
+  { rawSourceName: 'CSK', targetName: 'Chennai Super Kings', teamTag: 'IPL' },
+  { rawSourceName: 'CHE', targetName: 'Chennai Super Kings', teamTag: 'IPL' },
+  { rawSourceName: 'Chennai Lions', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Chennai Kings', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Chennai Warriors', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Chepauk', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Super Kings', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Madras', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Madras Lions', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'MDS', targetName: 'Chennai Super Kings', teamTag: 'WCC2' },
+
+  // Mumbai Indians
+  { rawSourceName: 'Mumbai', targetName: 'Mumbai Indians', teamTag: 'IPL' },
+  { rawSourceName: 'MI', targetName: 'Mumbai Indians', teamTag: 'IPL' },
+  { rawSourceName: 'MUM', targetName: 'Mumbai Indians', teamTag: 'WCC2' },
+  { rawSourceName: 'Mumbai Champs', targetName: 'Mumbai Indians', teamTag: 'WCC2' },
+  { rawSourceName: 'Mumbai Warriors', targetName: 'Mumbai Indians', teamTag: 'WCC2' },
+  { rawSourceName: 'Mumbai Titans', targetName: 'Mumbai Indians', teamTag: 'WCC2' },
+  { rawSourceName: 'Bombay', targetName: 'Mumbai Indians', teamTag: 'WCC2' },
+
+  // Royal Challengers Bengaluru
+  { rawSourceName: 'Bangalore', targetName: 'Royal Challengers Bengaluru', teamTag: 'IPL' },
+  { rawSourceName: 'Bengaluru', targetName: 'Royal Challengers Bengaluru', teamTag: 'IPL' },
+  { rawSourceName: 'RCB', targetName: 'Royal Challengers Bengaluru', teamTag: 'IPL' },
+  { rawSourceName: 'BLR', targetName: 'Royal Challengers Bengaluru', teamTag: 'WCC2' },
+  { rawSourceName: 'Royal Challengers Bangalore', targetName: 'Royal Challengers Bengaluru', teamTag: 'IPL' },
+  { rawSourceName: 'Royal Challengers', targetName: 'Royal Challengers Bengaluru', teamTag: 'WCC2' },
+  { rawSourceName: 'Bangalore Challengers', targetName: 'Royal Challengers Bengaluru', teamTag: 'WCC2' },
+  { rawSourceName: 'Bangalore Blasters', targetName: 'Royal Challengers Bengaluru', teamTag: 'WCC2' },
+  { rawSourceName: 'Bangalore Royals', targetName: 'Royal Challengers Bengaluru', teamTag: 'WCC2' },
+
+  // Kolkata Knight Riders
+  { rawSourceName: 'Kolkata', targetName: 'Kolkata Knight Riders', teamTag: 'IPL' },
+  { rawSourceName: 'KKR', targetName: 'Kolkata Knight Riders', teamTag: 'IPL' },
+  { rawSourceName: 'KOL', targetName: 'Kolkata Knight Riders', teamTag: 'WCC2' },
+  { rawSourceName: 'Kolkata Knights', targetName: 'Kolkata Knight Riders', teamTag: 'WCC2' },
+  { rawSourceName: 'Kolkata Riders', targetName: 'Kolkata Knight Riders', teamTag: 'WCC2' },
+  { rawSourceName: 'Knight Riders', targetName: 'Kolkata Knight Riders', teamTag: 'WCC2' },
+
+  // Delhi Capitals
+  { rawSourceName: 'Delhi', targetName: 'Delhi Capitals', teamTag: 'IPL' },
+  { rawSourceName: 'DC', targetName: 'Delhi Capitals', teamTag: 'IPL' },
+  { rawSourceName: 'DEL', targetName: 'Delhi Capitals', teamTag: 'WCC2' },
+  { rawSourceName: 'DD', targetName: 'Delhi Capitals', teamTag: 'IPL' },
+  { rawSourceName: 'Delhi Daredevils', targetName: 'Delhi Capitals', teamTag: 'IPL' },
+  { rawSourceName: 'Delhi Devils', targetName: 'Delhi Capitals', teamTag: 'WCC2' },
+  { rawSourceName: 'Delhi Lions', targetName: 'Delhi Capitals', teamTag: 'WCC2' },
+
+  // Sunrisers Hyderabad
+  { rawSourceName: 'Hyderabad', targetName: 'Sunrisers Hyderabad', teamTag: 'IPL' },
+  { rawSourceName: 'SRH', targetName: 'Sunrisers Hyderabad', teamTag: 'IPL' },
+  { rawSourceName: 'HYD', targetName: 'Sunrisers Hyderabad', teamTag: 'WCC2' },
+  { rawSourceName: 'Sunrisers', targetName: 'Sunrisers Hyderabad', teamTag: 'IPL' },
+  { rawSourceName: 'Hyderabad Eagles', targetName: 'Sunrisers Hyderabad', teamTag: 'WCC2' },
+  { rawSourceName: 'Hyderabad Sunrisers', targetName: 'Sunrisers Hyderabad', teamTag: 'WCC2' },
+  { rawSourceName: 'Deccan', targetName: 'Sunrisers Hyderabad', teamTag: 'WCC2' },
+
+  // Rajasthan Royals
+  { rawSourceName: 'Rajasthan', targetName: 'Rajasthan Royals', teamTag: 'IPL' },
+  { rawSourceName: 'RR', targetName: 'Rajasthan Royals', teamTag: 'IPL' },
+  { rawSourceName: 'RAJ', targetName: 'Rajasthan Royals', teamTag: 'WCC2' },
+  { rawSourceName: 'Jaipur', targetName: 'Rajasthan Royals', teamTag: 'WCC2' },
+  { rawSourceName: 'Rajasthan Kings', targetName: 'Rajasthan Royals', teamTag: 'WCC2' },
+
+  // Punjab Kings
+  { rawSourceName: 'Punjab', targetName: 'Punjab Kings', teamTag: 'IPL' },
+  { rawSourceName: 'PBKS', targetName: 'Punjab Kings', teamTag: 'IPL' },
+  { rawSourceName: 'KXIP', targetName: 'Punjab Kings', teamTag: 'IPL' },
+  { rawSourceName: 'PUN', targetName: 'Punjab Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Kings XI Punjab', targetName: 'Punjab Kings', teamTag: 'IPL' },
+  { rawSourceName: 'Punjab Lions', targetName: 'Punjab Kings', teamTag: 'WCC2' },
+  { rawSourceName: 'Mohali', targetName: 'Punjab Kings', teamTag: 'WCC2' },
+
+  // Gujarat Titans
+  { rawSourceName: 'Gujarat', targetName: 'Gujarat Titans', teamTag: 'IPL' },
+  { rawSourceName: 'GT', targetName: 'Gujarat Titans', teamTag: 'IPL' },
+  { rawSourceName: 'GUJ', targetName: 'Gujarat Titans', teamTag: 'WCC2' },
+  { rawSourceName: 'Gujarat Giants', targetName: 'Gujarat Titans', teamTag: 'WCC2' },
+  { rawSourceName: 'Gujarat Lions', targetName: 'Gujarat Titans', teamTag: 'WCC2' },
+  { rawSourceName: 'Ahmedabad', targetName: 'Gujarat Titans', teamTag: 'WCC2' },
+
+  // Lucknow Super Giants
+  { rawSourceName: 'Lucknow', targetName: 'Lucknow Super Giants', teamTag: 'IPL' },
+  { rawSourceName: 'LSG', targetName: 'Lucknow Super Giants', teamTag: 'IPL' },
+  { rawSourceName: 'LCK', targetName: 'Lucknow Super Giants', teamTag: 'WCC2' },
+  { rawSourceName: 'LKN', targetName: 'Lucknow Super Giants', teamTag: 'WCC2' },
+  { rawSourceName: 'Lucknow Giants', targetName: 'Lucknow Super Giants', teamTag: 'WCC2' },
+  { rawSourceName: 'Lucknow Nawabs', targetName: 'Lucknow Super Giants', teamTag: 'WCC2' },
+];
+
+export const CSK_CANONICAL_NAME = 'Chennai Super Kings';
+export const CSK_PLAYER_NAMES_SET = new Set(
+  DEFAULT_PLAYER_NAME_MAPPINGS.map((m) => m.targetName.toLowerCase())
+);
+
 export class NameMappingService {
   /**
-   * Normalize a player name for resilient lookup:
+   * Normalize a name for resilient lookup:
    * - trims whitespace
-   * - strips dots (e.g. "M. Darshan" -> "m darshan")
+   * - strips dots/hyphens/underscores
    * - collapses internal multiple spaces
    * - lowercases
    */
@@ -46,7 +152,7 @@ export class NameMappingService {
     if (!raw || typeof raw !== 'string') return '';
     return raw
       .trim()
-      .replace(/\./g, ' ')
+      .replace(/[.\-_]/g, ' ')
       .replace(/\s+/g, ' ')
       .toLowerCase();
   }
@@ -56,21 +162,43 @@ export class NameMappingService {
   }
 
   /**
-   * Build merged lookup map (Built-in defaults + Global DB rules + User DB rules).
+   * Build merged lookup maps (Built-in defaults + Global DB rules + User DB rules).
    */
-  public async getMergedMappings(userId?: any): Promise<{
+  public async getMergedMappings(
+    userId?: any,
+    filterType?: 'player' | 'team'
+  ): Promise<{
     lookup: Map<string, string>;
+    playerLookup: Map<string, string>;
+    teamLookup: Map<string, string>;
     entries: NameMappingEntry[];
   }> {
-    const lookup = new Map<string, string>();
-    const entriesByKey = new Map<string, NameMappingEntry>();
+    const playerLookup = new Map<string, string>();
+    const teamLookup = new Map<string, string>();
+    const entriesByCompositeKey = new Map<string, NameMappingEntry>();
 
     // 1. Built-in defaults
     for (const def of DEFAULT_PLAYER_NAME_MAPPINGS) {
       const key = NameMappingService.normalizeKey(def.rawSourceName);
       if (!key) continue;
-      lookup.set(key, def.targetName);
-      entriesByKey.set(key, {
+      playerLookup.set(key, def.targetName);
+      entriesByCompositeKey.set(`player:${key}`, {
+        mappingType: 'player',
+        sourceName: key,
+        rawSourceName: def.rawSourceName,
+        targetName: def.targetName,
+        teamTag: def.teamTag,
+        isDefault: true,
+        isActive: true,
+      });
+    }
+
+    for (const def of DEFAULT_TEAM_NAME_MAPPINGS) {
+      const key = NameMappingService.normalizeKey(def.rawSourceName);
+      if (!key) continue;
+      teamLookup.set(key, def.targetName);
+      entriesByCompositeKey.set(`team:${key}`, {
+        mappingType: 'team',
         sourceName: key,
         rawSourceName: def.rawSourceName,
         targetName: def.targetName,
@@ -94,21 +222,24 @@ export class NameMappingService {
         .lean();
 
       for (const doc of dbDocs) {
+        const mType: 'player' | 'team' = doc.mappingType === 'team' ? 'team' : 'player';
         const key = NameMappingService.normalizeKey(doc.sourceName || doc.rawSourceName);
         if (!key) continue;
 
+        const targetMap = mType === 'team' ? teamLookup : playerLookup;
         if (doc.isActive === false) {
-          lookup.delete(key);
+          targetMap.delete(key);
         } else {
-          lookup.set(key, doc.targetName);
+          targetMap.set(key, doc.targetName);
         }
 
-        entriesByKey.set(key, {
+        entriesByCompositeKey.set(`${mType}:${key}`, {
           _id: doc._id.toString(),
+          mappingType: mType,
           sourceName: key,
           rawSourceName: doc.rawSourceName,
           targetName: doc.targetName,
-          teamTag: doc.teamTag || 'Custom',
+          teamTag: doc.teamTag || (mType === 'team' ? 'Team' : 'Custom'),
           isDefault: Boolean(doc.isDefault),
           isActive: doc.isActive !== false,
         });
@@ -117,22 +248,28 @@ export class NameMappingService {
       // Safe fallback to built-in defaults when running in unit tests / offline mode
     }
 
+    const allEntries = Array.from(entriesByCompositeKey.values());
+    const entries = filterType ? allEntries.filter((e) => e.mappingType === filterType) : allEntries;
+    const lookup = filterType === 'team' ? teamLookup : playerLookup;
+
     return {
       lookup,
-      entries: Array.from(entriesByKey.values()),
+      playerLookup,
+      teamLookup,
+      entries,
     };
   }
 
   /**
-   * Resolve a single raw player name against the lookup map.
+   * Resolve a single raw player or team name against the lookup map.
    */
   public resolveName(rawName: string | null | undefined, lookup: Map<string, string>): string {
     if (!rawName || typeof rawName !== 'string') return rawName || '';
     const trimmed = rawName.trim();
     if (!trimmed) return '';
 
-    // Strip optional (c) / (wk) suffixes temporarily during lookup while preserving clean name
-    const suffixMatch = trimmed.match(/^(.*?)(\s*\((?:c|wk|c\s*&\s*wk)\))$/i);
+    // Strip optional (c) / (wk) / (vc) suffixes temporarily during lookup while preserving clean name
+    const suffixMatch = trimmed.match(/^(.*?)(\s*\((?:c|wk|vc|c\s*&\s*wk)\))$/i);
     const baseName = suffixMatch ? suffixMatch[1].trim() : trimmed;
     const key = NameMappingService.normalizeKey(baseName);
 
@@ -144,70 +281,123 @@ export class NameMappingService {
   }
 
   /**
-   * Replace any mapped player names occurring inside dismissal text, results, or milestone strings.
-   * E.g. "c M Darshan b K Aariz" -> "c Sanju Samson b Noor Ahmad".
+   * Resolve a team name cleanly (stripping common scorecard suffixes like "Cricket Team", "XI", "1st Innings").
    */
-  public replaceNamesInText(text: string | null | undefined, lookup: Map<string, string>): string {
-    if (!text || typeof text !== 'string') return text || '';
-    let updated = text;
+  public resolveTeamName(rawName: string | null | undefined, teamLookup: Map<string, string>): string {
+    if (!rawName || typeof rawName !== 'string') return rawName || '';
+    let trimmed = rawName.trim();
+    if (!trimmed) return '';
 
-    // Sort longest keys first to prevent partial replacements
-    const sortedEntries = Array.from(lookup.entries()).sort((a, b) => b[0].length - a[0].length);
-    for (const [sourceKey, targetName] of sortedEntries) {
-      if (!sourceKey) continue;
-      // Allow optional periods and flexible spaces between tokens (e.g. "M. Darshan" or "M Darshan")
-      const tokens = sourceKey.split(' ').map(t => NameMappingService.escapeRegex(t));
-      const pattern = new RegExp(`(?<![A-Za-z0-9])${tokens.join('\\.?\\s+')}(?![A-Za-z0-9])`, 'gi');
-      updated = updated.replace(pattern, targetName);
+    const direct = teamLookup.get(NameMappingService.normalizeKey(trimmed));
+    if (direct) return direct;
+
+    // Strip common noise words
+    const stripped = trimmed
+      .replace(/\b(?:cricket\s*team|cricket\s*club|1st\s*innings|2nd\s*innings|innings\s*[12]|batting|bowling)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (stripped) {
+      const mappedStripped = teamLookup.get(NameMappingService.normalizeKey(stripped));
+      if (mappedStripped) return mappedStripped;
     }
 
-    return updated;
+    return trimmed;
   }
 
   /**
-   * Automatically convert all left-side names to right-side names across an entire scorecard/save payload.
+   * Replace any mapped names occurring inside dismissal text, results, or milestone strings.
+   * Uses a single-pass combined regex (longest keys first) so replacement text is never re-matched.
+   */
+  public replaceNamesInText(text: string | null | undefined, lookup: Map<string, string>): string {
+    if (!text || typeof text !== 'string' || lookup.size === 0) return text || '';
+
+    const sortedEntries = Array.from(lookup.entries())
+      .filter(([sourceKey]) => Boolean(sourceKey))
+      .sort((a, b) => b[0].length - a[0].length);
+
+    if (sortedEntries.length === 0) return text;
+
+    const patternParts = sortedEntries.map(([sourceKey]) => {
+      const tokens = sourceKey.split(' ').map((t) => NameMappingService.escapeRegex(t));
+      return tokens.join('\\.?\\s+');
+    });
+
+    const combinedRegex = new RegExp(
+      `(?<![A-Za-z0-9])(?:${patternParts.join('|')})(?![A-Za-z0-9])`,
+      'gi'
+    );
+
+    return text.replace(combinedRegex, (matched) => {
+      const normalized = NameMappingService.normalizeKey(matched);
+      return lookup.get(normalized) || matched;
+    });
+  }
+
+  /**
+   * Automatically convert all left-side player & team names to real names across a scorecard/save payload.
    */
   public async applyMappingsToPayload(payload: any, userId?: any): Promise<{
     payload: any;
     replacedCount: number;
-    replacements: Array<{ from: string; to: string }>;
+    replacements: Array<{ from: string; to: string; type?: 'player' | 'team' }>;
   }> {
     if (!payload || typeof payload !== 'object') {
       return { payload, replacedCount: 0, replacements: [] };
     }
 
-    const { lookup } = await this.getMergedMappings(userId);
+    const { playerLookup, teamLookup } = await this.getMergedMappings(userId);
     let replacedCount = 0;
-    const replacementSet = new Map<string, string>();
+    const replacementSet = new Map<string, { to: string; type: 'player' | 'team' }>();
 
-    const mapName = (raw: any): any => {
+    const mapPlayerName = (raw: any): any => {
       if (typeof raw !== 'string' || !raw.trim()) return raw;
-      const mapped = this.resolveName(raw, lookup);
+      const mapped = this.resolveName(raw, playerLookup);
       if (mapped !== raw.trim()) {
         replacedCount++;
-        replacementSet.set(raw.trim(), mapped);
+        replacementSet.set(`player:${raw.trim()}`, { to: mapped, type: 'player' });
       }
       return mapped;
     };
 
-    const mapText = (raw: any): any => {
+    const mapTeamName = (raw: any): any => {
       if (typeof raw !== 'string' || !raw.trim()) return raw;
-      const mapped = this.replaceNamesInText(raw, lookup);
+      const mapped = this.resolveTeamName(raw, teamLookup);
+      if (mapped !== raw.trim()) {
+        replacedCount++;
+        replacementSet.set(`team:${raw.trim()}`, { to: mapped, type: 'team' });
+      }
+      return mapped;
+    };
+
+    const mapPlayerText = (raw: any): any => {
+      if (typeof raw !== 'string' || !raw.trim()) return raw;
+      const mapped = this.replaceNamesInText(raw, playerLookup);
       if (mapped !== raw) {
         replacedCount++;
       }
       return mapped;
     };
 
+    const mapResultText = (raw: any): any => {
+      if (typeof raw !== 'string' || !raw.trim()) return raw;
+      const withTeams = this.replaceNamesInText(raw, teamLookup);
+      const withBoth = this.replaceNamesInText(withTeams, playerLookup);
+      if (withBoth !== raw) {
+        replacedCount++;
+      }
+      return withBoth;
+    };
+
     const mapBatter = (b: any) => {
       if (!b || typeof b !== 'object') return b;
       return {
         ...b,
-        name: mapName(b.name),
-        bowler: b.bowler ? mapName(b.bowler) : b.bowler,
-        fielder: b.fielder ? mapName(b.fielder) : b.fielder,
-        dismissalText: b.dismissalText ? mapText(b.dismissalText) : b.dismissalText,
-        outStatus: b.outStatus ? mapText(b.outStatus) : b.outStatus,
+        name: mapPlayerName(b.name),
+        bowler: b.bowler ? mapPlayerName(b.bowler) : b.bowler,
+        fielder: b.fielder ? mapPlayerName(b.fielder) : b.fielder,
+        dismissalText: b.dismissalText ? mapPlayerText(b.dismissalText) : b.dismissalText,
+        outStatus: b.outStatus ? mapPlayerText(b.outStatus) : b.outStatus,
       };
     };
 
@@ -215,7 +405,7 @@ export class NameMappingService {
       if (!bw || typeof bw !== 'object') return bw;
       return {
         ...bw,
-        name: mapName(bw.name),
+        name: mapPlayerName(bw.name),
       };
     };
 
@@ -224,34 +414,56 @@ export class NameMappingService {
     if (clone.match && typeof clone.match === 'object') {
       clone.match = {
         ...clone.match,
-        playerOfMatch: clone.match.playerOfMatch ? mapName(clone.match.playerOfMatch) : clone.match.playerOfMatch,
+        teams: Array.isArray(clone.match.teams) ? clone.match.teams.map(mapTeamName) : clone.match.teams,
+        teamA: clone.match.teamA ? mapTeamName(clone.match.teamA) : clone.match.teamA,
+        teamB: clone.match.teamB ? mapTeamName(clone.match.teamB) : clone.match.teamB,
+        playerOfMatch: clone.match.playerOfMatch ? mapPlayerName(clone.match.playerOfMatch) : clone.match.playerOfMatch,
+        toss: clone.match.toss
+          ? {
+              ...clone.match.toss,
+              winner: clone.match.toss.winner ? mapTeamName(clone.match.toss.winner) : clone.match.toss.winner,
+            }
+          : clone.match.toss,
+        result: clone.match.result
+          ? {
+              ...clone.match.result,
+              winner: clone.match.result.winner ? mapTeamName(clone.match.result.winner) : clone.match.result.winner,
+              text: clone.match.result.text ? mapResultText(clone.match.result.text) : clone.match.result.text,
+            }
+          : clone.match.result,
       };
     }
 
     if (clone.matchInfo && typeof clone.matchInfo === 'object') {
       clone.matchInfo = {
         ...clone.matchInfo,
-        mvp: clone.matchInfo.mvp ? mapName(clone.matchInfo.mvp) : clone.matchInfo.mvp,
-        result: clone.matchInfo.result ? mapText(clone.matchInfo.result) : clone.matchInfo.result,
+        teamA: clone.matchInfo.teamA ? mapTeamName(clone.matchInfo.teamA) : clone.matchInfo.teamA,
+        teamB: clone.matchInfo.teamB ? mapTeamName(clone.matchInfo.teamB) : clone.matchInfo.teamB,
+        teamName: clone.matchInfo.teamName ? mapTeamName(clone.matchInfo.teamName) : clone.matchInfo.teamName,
+        opponentTeam: clone.matchInfo.opponentTeam ? mapTeamName(clone.matchInfo.opponentTeam) : clone.matchInfo.opponentTeam,
+        mvp: clone.matchInfo.mvp ? mapPlayerName(clone.matchInfo.mvp) : clone.matchInfo.mvp,
+        result: clone.matchInfo.result ? mapResultText(clone.matchInfo.result) : clone.matchInfo.result,
       };
     }
 
     if (Array.isArray(clone.innings)) {
       clone.innings = clone.innings.map((inn: any) => ({
         ...inn,
+        battingTeam: inn.battingTeam ? mapTeamName(inn.battingTeam) : inn.battingTeam,
+        bowlingTeam: inn.bowlingTeam ? mapTeamName(inn.bowlingTeam) : inn.bowlingTeam,
         batters: Array.isArray(inn.batters) ? inn.batters.map(mapBatter) : inn.batters,
         bowlers: Array.isArray(inn.bowlers) ? inn.bowlers.map(mapBowler) : inn.bowlers,
         fallOfWickets: Array.isArray(inn.fallOfWickets)
           ? inn.fallOfWickets.map((fow: any) => ({
               ...fow,
-              batter: fow.batter ? mapName(fow.batter) : fow.batter,
+              batter: fow.batter ? mapPlayerName(fow.batter) : fow.batter,
             }))
           : inn.fallOfWickets,
         partnerships: Array.isArray(inn.partnerships)
           ? inn.partnerships.map((p: any) => ({
               ...p,
-              batter1: p.batter1 ? mapName(p.batter1) : p.batter1,
-              batter2: p.batter2 ? mapName(p.batter2) : p.batter2,
+              batter1: p.batter1 ? mapPlayerName(p.batter1) : p.batter1,
+              batter2: p.batter2 ? mapPlayerName(p.batter2) : p.batter2,
             }))
           : inn.partnerships,
       }));
@@ -272,7 +484,11 @@ export class NameMappingService {
     return {
       payload: clone,
       replacedCount,
-      replacements: Array.from(replacementSet.entries()).map(([from, to]) => ({ from, to })),
+      replacements: Array.from(replacementSet.entries()).map(([key, val]) => ({
+        from: key.replace(/^(?:player|team):/, ''),
+        to: val.to,
+        type: val.type,
+      })),
     };
   }
 }

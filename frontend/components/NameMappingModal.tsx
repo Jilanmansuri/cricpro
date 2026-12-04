@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   View,
@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useTheme } from './Theme';
 import {
-  DEFAULT_PLAYER_NAME_MAPPINGS,
+  ALL_DEFAULT_MAPPINGS,
   PlayerNameMappingItem,
   fetchNameMappings,
   upsertNameMapping,
@@ -32,7 +32,8 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
   onMappingsUpdated,
 }) => {
   const { colors } = useTheme();
-  const [mappings, setMappings] = useState<PlayerNameMappingItem[]>(DEFAULT_PLAYER_NAME_MAPPINGS);
+  const [activeType, setActiveType] = useState<'player' | 'team'>('player');
+  const [mappings, setMappings] = useState<PlayerNameMappingItem[]>(ALL_DEFAULT_MAPPINGS);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [applyingExisting, setApplyingExisting] = useState(false);
@@ -58,19 +59,47 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
     }
   }, [visible]);
 
+  const filteredMappings = useMemo(
+    () =>
+      mappings.filter((m) =>
+        activeType === 'team' ? m.mappingType === 'team' : m.mappingType !== 'team'
+      ),
+    [mappings, activeType]
+  );
+
+  const handleTabSwitch = (type: 'player' | 'team') => {
+    setActiveType(type);
+    setTeamTag(type === 'team' ? 'IPL' : 'CSK');
+  };
+
   const handleAddMapping = async () => {
     if (!sourceName.trim() || !targetName.trim()) {
-      Alert.alert('Required', 'Left side (WCC2 name) aur Right side (Original name) dono enter karein.');
+      Alert.alert(
+        'Required',
+        activeType === 'team'
+          ? 'Scorecard Team name (Left) aur Real Team name (Right) dono enter karein.'
+          : 'Left side (WCC2 player) aur Right side (Original player) dono enter karein.'
+      );
       return;
     }
 
     setSaving(true);
     try {
-      await upsertNameMapping(sourceName.trim(), targetName.trim(), teamTag.trim() || 'Custom');
+      await upsertNameMapping(
+        sourceName.trim(),
+        targetName.trim(),
+        teamTag.trim() || (activeType === 'team' ? 'IPL' : 'Custom'),
+        activeType
+      );
       setSourceName('');
       setTargetName('');
       await loadMappings();
-      Alert.alert('Saved', 'Auto name replacement rule saved!');
+      Alert.alert(
+        'Saved',
+        activeType === 'team'
+          ? 'Team auto-mapping rule saved!'
+          : 'Player auto-mapping rule saved!'
+      );
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.message || err.message || 'Failed to save mapping');
     } finally {
@@ -80,7 +109,7 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
 
   const handleDelete = (item: PlayerNameMappingItem) => {
     if (!item._id) {
-      Alert.alert('Built-in Default', 'Yeh default CSK rule hai. Aap naya rule same Left name se save karke ise override kar sakte hain.');
+      Alert.alert('Built-in Default', 'Yeh default rule hai. Aap naya rule same Left name se save karke ise override kar sakte hain.');
       return;
     }
 
@@ -126,9 +155,9 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
         <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={[styles.header, { borderBottomColor: colors.border }]}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: colors.text }]}>Auto Player Name Map</Text>
+              <Text style={[styles.title, { color: colors.text }]}>Auto Player & Team Map</Text>
               <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-                Left side (WCC2) aane par automatic Right side (Original) name set hoga
+                Scorecard ka Left name aane par automatic Right (Real) name set hoga
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -136,13 +165,35 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
             </TouchableOpacity>
           </View>
 
+          {/* Player vs Team Switcher */}
+          <View style={[styles.typeTabBar, { backgroundColor: colors.background, borderColor: colors.border }]}>
+            <TouchableOpacity
+              onPress={() => handleTabSwitch('player')}
+              style={[styles.typeTab, activeType === 'player' && { backgroundColor: colors.primary }]}
+            >
+              <Text style={{ color: activeType === 'player' ? '#fff' : colors.textMuted, fontSize: 12, fontWeight: '800' }}>
+                👤 Players
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => handleTabSwitch('team')}
+              style={[styles.typeTab, activeType === 'team' && { backgroundColor: colors.primary }]}
+            >
+              <Text style={{ color: activeType === 'team' ? '#fff' : colors.textMuted, fontSize: 12, fontWeight: '800' }}>
+                🛡️ Teams (WCC2 → Real)
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {/* Add New Rule Form */}
           <View style={[styles.formCard, { backgroundColor: colors.background, borderColor: colors.border }]}>
-            <Text style={[styles.formTitle, { color: colors.primary }]}>+ Add Custom Replacement Rule</Text>
+            <Text style={[styles.formTitle, { color: colors.primary }]}>
+              {activeType === 'team' ? '+ Add Scorecard Team → Real Team' : '+ Add WCC2 Player → Real Player'}
+            </Text>
             <View style={styles.rowInputs}>
               <TextInput
                 style={[styles.input, { flex: 1, backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]}
-                placeholder="Left (e.g. M Darshan)"
+                placeholder={activeType === 'team' ? 'Left (e.g. Chennai Lions)' : 'Left (e.g. M Darshan)'}
                 placeholderTextColor={colors.textMuted}
                 value={sourceName}
                 onChangeText={setSourceName}
@@ -150,7 +201,7 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
               <Text style={{ color: colors.primary, fontWeight: '900', fontSize: 16 }}>→</Text>
               <TextInput
                 style={[styles.input, { flex: 1, backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]}
-                placeholder="Right (e.g. Sanju Samson)"
+                placeholder={activeType === 'team' ? 'Right (e.g. Chennai Super Kings)' : 'Right (e.g. Sanju Samson)'}
                 placeholderTextColor={colors.textMuted}
                 value={targetName}
                 onChangeText={setTargetName}
@@ -159,7 +210,7 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
             <View style={[styles.rowInputs, { marginTop: 8 }]}>
               <TextInput
                 style={[styles.input, { width: 90, backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]}
-                placeholder="Team (CSK)"
+                placeholder={activeType === 'team' ? 'Tag (IPL)' : 'Team (CSK)'}
                 placeholderTextColor={colors.textMuted}
                 value={teamTag}
                 onChangeText={setTeamTag}
@@ -181,27 +232,29 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
           {/* Active Rules List */}
           <View style={styles.listHeader}>
             <Text style={[styles.listTitle, { color: colors.textMuted }]}>
-              ACTIVE MAPPINGS ({mappings.length})
+              {activeType === 'team' ? `TEAM MAPPINGS (${filteredMappings.length})` : `PLAYER MAPPINGS (${filteredMappings.length})`}
             </Text>
-            <TouchableOpacity onPress={handleApplyExisting} disabled={applyingExisting}>
-              <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '800' }}>
-                {applyingExisting ? 'Applying...' : 'Fix Old Players ↻'}
-              </Text>
-            </TouchableOpacity>
+            {activeType === 'player' && (
+              <TouchableOpacity onPress={handleApplyExisting} disabled={applyingExisting}>
+                <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '800' }}>
+                  {applyingExisting ? 'Applying...' : 'Fix Old Players ↻'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {loading ? (
             <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 20 }} />
           ) : (
             <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-              {mappings.map((item, idx) => (
+              {filteredMappings.map((item, idx) => (
                 <View
-                  key={`${item.sourceName}_${idx}`}
+                  key={`${item.mappingType}_${item.sourceName}_${idx}`}
                   style={[styles.ruleRow, { borderBottomColor: colors.border }]}
                 >
                   <View style={[styles.tagBadge, { backgroundColor: colors.primary + '18' }]}>
                     <Text style={{ color: colors.primary, fontSize: 10, fontWeight: '800' }}>
-                      {item.teamTag || 'CSK'}
+                      {item.teamTag || (activeType === 'team' ? 'IPL' : 'CSK')}
                     </Text>
                   </View>
                   <Text style={[styles.leftName, { color: colors.textMuted }]} numberOfLines={1}>
@@ -237,14 +290,14 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     borderWidth: 1,
     padding: 16,
-    maxHeight: '85%',
+    maxHeight: '88%',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingBottom: 12,
     borderBottomWidth: 1,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   title: {
     fontSize: 17,
@@ -256,6 +309,20 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     padding: 6,
+  },
+  typeTabBar: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 3,
+    gap: 4,
+    marginBottom: 10,
+  },
+  typeTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
   },
   formCard: {
     padding: 12,
@@ -305,7 +372,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   list: {
-    maxHeight: 320,
+    maxHeight: 300,
   },
   ruleRow: {
     flexDirection: 'row',

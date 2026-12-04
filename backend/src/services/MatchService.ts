@@ -387,7 +387,7 @@ export class MatchService {
         }
       }
 
-      const finalTeamAName = (teamName || rawTeamA || 'Team 1').trim();
+      const finalTeamAName = (teamName || rawTeamA || 'Chennai Super Kings').trim();
       const finalTeamBName = (opponentTeam || rawTeamB || 'Team 2').trim();
 
       if (!teamA) {

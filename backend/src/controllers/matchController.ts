@@ -181,14 +181,14 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       }
     }
 
-    // Run Auto Player Name Mapping (e.g. WCC2 fake names -> Original CSK/Player names)
-    const { NameMappingService } = await import('../services/NameMappingService');
+    // Run Auto Player & Team Name Mapping (e.g. WCC2 fake names -> Original CSK & Real Teams)
+    const { NameMappingService, CSK_CANONICAL_NAME, CSK_PLAYER_NAMES_SET } = await import('../services/NameMappingService');
     const nameMappingService = new NameMappingService();
     const userId = (req as any).user?._id;
     const mappingResult = await nameMappingService.applyMappingsToPayload(extractedScorecard, userId);
     extractedScorecard = mappingResult.payload;
     if (mappingResult.replacedCount > 0) {
-      console.log(`[ScorecardScan] Auto-mapped ${mappingResult.replacedCount} player name reference(s):`, mappingResult.replacements);
+      console.log(`[ScorecardScan] Auto-mapped ${mappingResult.replacedCount} player/team reference(s):`, mappingResult.replacements);
     }
 
     // Run Scorecard Validation
@@ -198,33 +198,59 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     const { TeamMatchingService } = await import('../services/TeamMatchingService');
     const teamMatchingService = new TeamMatchingService();
 
-    const teamAResolution = await teamMatchingService.resolveTeamMaster(
+    let teamAResolution = await teamMatchingService.resolveTeamMaster(
       extractedScorecard.match.teamA,
       { league: extractedScorecard.match.competition || extractedScorecard.match.format },
       undefined,
       userId
     );
-    const teamBResolution = await teamMatchingService.resolveTeamMaster(
+    let teamBResolution = await teamMatchingService.resolveTeamMaster(
       extractedScorecard.match.teamB,
       { league: extractedScorecard.match.competition || extractedScorecard.match.format },
       undefined,
       userId
     );
 
-    // 1. Fetch user's existing database players to anchor Team A (My Team) vs Team B (Opponent)
+    // 1. Anchor Team A (My Team) = ALWAYS Chennai Super Kings when CSK is in the match or Team A is unspecified
     const dbPlayers = await Player.find({});
     const dbPlayerNames = new Set(dbPlayers.map(p => p.name.trim().toLowerCase()));
 
     const rawInn1 = extractedScorecard.innings?.[0] || {};
     const rawInn2 = extractedScorecard.innings?.[1] || {};
 
-    const inn1BatterUserMatches = (rawInn1.batters || []).filter((b: any) => 
+    const isCskNameOrTeam = (res: any, rawName?: string): boolean => {
+      if (res?.team?.teamId === 'IPL_CSK') return true;
+      const n = (res?.team?.officialName || res?.team?.displayName || res?.team?.name || rawName || '').toLowerCase();
+      return n.includes('chennai') || n === 'csk' || n === 'che';
+    };
+
+    const countCskPlayers = (inn: any): number => {
+      const battersCount = (inn.batters || []).filter(
+        (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
+      ).length;
+      const bowlersCount = (inn.bowlers || []).filter(
+        (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
+      ).length;
+      return battersCount + bowlersCount;
+    };
+
+    const inn1BatterUserMatches = (rawInn1.batters || []).filter((b: any) =>
       b.name && dbPlayerNames.has(b.name.trim().toLowerCase())
     ).length;
 
-    const inn2BatterUserMatches = (rawInn2.batters || []).filter((b: any) => 
+    const inn2BatterUserMatches = (rawInn2.batters || []).filter((b: any) =>
       b.name && dbPlayerNames.has(b.name.trim().toLowerCase())
     ).length;
+
+    const inn1CskScore = (rawInn1.batters || []).filter(
+      (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
+    ).length;
+    const inn2CskScore = (rawInn2.batters || []).filter(
+      (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
+    ).length;
+
+    const teamAIsCsk = isCskNameOrTeam(teamAResolution, extractedScorecard.match.teamA);
+    const teamBIsCsk = isCskNameOrTeam(teamBResolution, extractedScorecard.match.teamB);
 
     const teamANameLower = (extractedScorecard.match.teamA || '').trim().toLowerCase();
     const teamBNameLower = (extractedScorecard.match.teamB || '').trim().toLowerCase();
@@ -235,10 +261,18 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     let teamBInnings = rawInn2;
     let shouldSwapTeams = false;
 
-    // If rawInn2 has MORE recognized user players batting than rawInn1, OR
-    // rawInn2 batting team matches teamA while rawInn1 matches teamB:
-    // Then rawInn2 is Team A (User Team) Batting, and rawInn1 is Team B Batting!
-    if (inn2BatterUserMatches > inn1BatterUserMatches) {
+    // Priority 1: Enforce My Team = Chennai Super Kings
+    if (teamBIsCsk && !teamAIsCsk) {
+      shouldSwapTeams = true;
+    } else if (!teamAIsCsk && inn2CskScore > inn1CskScore) {
+      shouldSwapTeams = true;
+    } else if (teamAIsCsk && !teamBIsCsk) {
+      // Ensure rawInn1/rawInn2 align with Team A = CSK batting
+      if (inn2CskScore > inn1CskScore || (inn2BatTeamLower.includes('chennai') && !inn1BatTeamLower.includes('chennai'))) {
+        teamAInnings = rawInn2;
+        teamBInnings = rawInn1;
+      }
+    } else if (inn2BatterUserMatches > inn1BatterUserMatches) {
       teamAInnings = rawInn2;
       teamBInnings = rawInn1;
       shouldSwapTeams = true;
@@ -255,6 +289,14 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       shouldSwapTeams = true;
     }
 
+    if (shouldSwapTeams && teamAInnings === rawInn1 && teamBInnings === rawInn2) {
+      // If we swapped team slots because Team B was CSK, align CSK batting innings too when identifiable
+      if (inn2CskScore > inn1CskScore || inn2BatTeamLower.includes('chennai') || !inn1BatTeamLower.includes('chennai')) {
+        teamAInnings = rawInn2;
+        teamBInnings = rawInn1;
+      }
+    }
+
     // CRITICAL FIX: If innings were swapped, we MUST also swap team resolutions and names
     // so Team A's name matches Team A's score & batting, and Team B's name matches Team B's!
     let activeTeamAResolution = teamAResolution;
@@ -267,6 +309,17 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       activeTeamBResolution = teamAResolution;
       activeRawTeamA = extractedScorecard.match.teamB;
       activeRawTeamB = extractedScorecard.match.teamA;
+    }
+
+    // If Team A (My Team) wasn't identified or has CSK players with generic/missing team name, lock My Team to Chennai Super Kings
+    const isGenericTeamA =
+      !activeRawTeamA ||
+      ['team a', 'team 1', 'unknown', 'null', ''].includes(String(activeRawTeamA).trim().toLowerCase());
+    if ((isGenericTeamA && !isCskNameOrTeam(activeTeamBResolution, activeRawTeamB)) ||
+        (!isCskNameOrTeam(activeTeamAResolution, activeRawTeamA) && !isCskNameOrTeam(activeTeamBResolution, activeRawTeamB) && countCskPlayers(teamAInnings) > 0)) {
+      const cskRes = await teamMatchingService.resolveTeamMaster(CSK_CANONICAL_NAME, { league: 'IPL' }, undefined, userId);
+      activeTeamAResolution = cskRes;
+      activeRawTeamA = CSK_CANONICAL_NAME;
     }
 
     const teamABatting = teamAInnings.batters || [];
