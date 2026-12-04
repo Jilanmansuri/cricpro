@@ -47,6 +47,12 @@ export class AutoUpdateService {
     console.log('🔄 [AutoUpdate] Starting automated full stats recalculation and cache flush...');
 
     try {
+      // 0. Ensure all CSK squad players carry IPL_CSK team logo assignment
+      const { syncCskSquadTeamAssignments } = await import('./NameMappingService');
+      await syncCskSquadTeamAssignments().catch((err: any) => {
+        console.warn('[AutoUpdate] Warning: CSK squad logo sync failed:', err?.message || err);
+      });
+
       // 1. Recalculate all players
       const players = await Player.find({});
       let updatedPlayers = 0;

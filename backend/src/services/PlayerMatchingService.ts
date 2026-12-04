@@ -164,14 +164,17 @@ export class PlayerMatchingService {
       }
     }
 
+    const { getCskPlayerProfile } = await import('./NameMappingService');
+    const cskProfile = getCskPlayerProfile(trimmedName);
+
     let player = await this.findMatchingPlayer(trimmedName, session, userId);
     if (!player) {
       player = await this.playerRepository.create({
         name: trimmedName,
-        fullName: metadata?.fullName || '',
-        country: metadata?.country !== undefined ? metadata.country : 'India',
-        nationalTeamId: metadata?.nationalTeamId !== undefined ? metadata.nationalTeamId : 'INT_IND',
-        iplTeamId: metadata?.iplTeamId || '',
+        fullName: metadata?.fullName || cskProfile?.fullName || '',
+        country: cskProfile?.country || (metadata?.country !== undefined ? metadata.country : 'India'),
+        nationalTeamId: cskProfile?.nationalTeamId || (metadata?.nationalTeamId !== undefined ? metadata.nationalTeamId : 'INT_IND'),
+        iplTeamId: cskProfile?.iplTeamId || metadata?.iplTeamId || '',
         aliases: [trimmedName],
         createdBy: userId,
       }, session);
@@ -180,8 +183,26 @@ export class PlayerMatchingService {
         playerId: player._id,
         alias: trimmedName.toLowerCase(),
       }, session).catch(() => {});
-    } else if (metadata?.iplTeamId && !player.iplTeamId) {
-      await this.playerRepository.update(player._id, { iplTeamId: metadata.iplTeamId } as any, session).catch(() => {});
+    } else {
+      const existingCskProfile = cskProfile || getCskPlayerProfile(player.name) || getCskPlayerProfile(player.fullName);
+      const targetIplTeamId = existingCskProfile ? 'IPL_CSK' : (metadata?.iplTeamId || '');
+      const updates: Record<string, any> = {};
+      if (targetIplTeamId && player.iplTeamId !== targetIplTeamId) {
+        updates.iplTeamId = targetIplTeamId;
+      }
+      if (existingCskProfile) {
+        if (!player.fullName) updates.fullName = existingCskProfile.fullName;
+        if (!player.country || (existingCskProfile.country !== 'India' && player.country === 'India')) {
+          updates.country = existingCskProfile.country;
+        }
+        if (!player.nationalTeamId || (existingCskProfile.nationalTeamId !== 'INT_IND' && player.nationalTeamId === 'INT_IND')) {
+          updates.nationalTeamId = existingCskProfile.nationalTeamId;
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        await this.playerRepository.update(player._id, updates as any, session).catch(() => {});
+        Object.assign(player, updates);
+      }
     }
     return player;
   }

@@ -140,6 +140,141 @@ export const CSK_PLAYER_NAMES_SET = new Set(
   DEFAULT_PLAYER_NAME_MAPPINGS.map((m) => m.targetName.toLowerCase())
 );
 
+export interface CskSquadPlayerProfile {
+  fullName: string;
+  country: string;
+  nationalTeamId: string;
+  iplTeamId: 'IPL_CSK';
+  aliases: string[];
+}
+
+export const CSK_SQUAD_PLAYER_PROFILES: CskSquadPlayerProfile[] = [
+  { fullName: 'Sanju Samson', country: 'India', nationalTeamId: 'INT_IND', iplTeamId: 'IPL_CSK', aliases: ['sanju samson', 's samson', 'm darshan'] },
+  { fullName: 'Ruturaj Gaikwad', country: 'India', nationalTeamId: 'INT_IND', iplTeamId: 'IPL_CSK', aliases: ['ruturaj gaikwad', 'r gaikwad', 'r gautam'] },
+  { fullName: 'Ayush Mhatre', country: 'India', nationalTeamId: 'INT_IND', iplTeamId: 'IPL_CSK', aliases: ['ayush mhatre', 'a mhatre', 's khizarb'] },
+  { fullName: 'Dewald Brevis', country: 'South Africa', nationalTeamId: 'INT_RSA', iplTeamId: 'IPL_CSK', aliases: ['dewald brevis', 'd brevis', 'd bandile'] },
+  { fullName: 'Shivam Dube', country: 'India', nationalTeamId: 'INT_IND', iplTeamId: 'IPL_CSK', aliases: ['shivam dube', 's dube', 'a madhav'] },
+  { fullName: 'Jamie Overton', country: 'England', nationalTeamId: 'INT_ENG', iplTeamId: 'IPL_CSK', aliases: ['jamie overton', 'j overton', 'j havon'] },
+  { fullName: 'Urvil Patel', country: 'India', nationalTeamId: 'INT_IND', iplTeamId: 'IPL_CSK', aliases: ['urvil patel', 'u patel', 'r javed'] },
+  { fullName: 'Anshul Kamboj', country: 'India', nationalTeamId: 'INT_IND', iplTeamId: 'IPL_CSK', aliases: ['anshul kamboj', 'a kamboj', 's carlisle'] },
+  { fullName: 'Noor Ahmad', country: 'Afghanistan', nationalTeamId: 'INT_AFG', iplTeamId: 'IPL_CSK', aliases: ['noor ahmad', 'n ahmad', 'k aariz'] },
+  { fullName: 'Khaleel Ahmed', country: 'India', nationalTeamId: 'INT_IND', iplTeamId: 'IPL_CSK', aliases: ['khaleel ahmed', 'k ahmed', 'a hervin'] },
+  { fullName: 'Akeal Hosein', country: 'West Indies', nationalTeamId: 'INT_WI', iplTeamId: 'IPL_CSK', aliases: ['akeal hosein', 'a hosein', 'k tariqb'] },
+];
+
+const CSK_PROFILE_LOOKUP = new Map<string, CskSquadPlayerProfile>();
+for (const profile of CSK_SQUAD_PLAYER_PROFILES) {
+  CSK_PROFILE_LOOKUP.set(profile.fullName.toLowerCase(), profile);
+  for (const alias of profile.aliases) {
+    CSK_PROFILE_LOOKUP.set(alias.toLowerCase(), profile);
+  }
+}
+
+/**
+ * Look up CSK squad profile by canonical name, short form, or WCC2 alias.
+ */
+export function getCskPlayerProfile(name?: string | null): CskSquadPlayerProfile | null {
+  if (!name || typeof name !== 'string') return null;
+  const normalized = NameMappingService.normalizeKey(name);
+  if (!normalized) return null;
+  return CSK_PROFILE_LOOKUP.get(normalized) || null;
+}
+
+/**
+ * Ensure every existing MongoDB Player record matching any CSK XI player gets `iplTeamId: 'IPL_CSK'`
+ * and belongs to CSK's roster.
+ */
+export async function syncCskSquadTeamAssignments(userId?: any): Promise<{ updatedPlayers: number; updatedTeams: number }> {
+  const { Player } = await import('../models/Player');
+  const { Team } = await import('../models/Team');
+
+  const query: any = userId ? { createdBy: userId } : {};
+  const players = await Player.find(query);
+
+  let updatedPlayers = 0;
+  const cskPlayerIdsByOwner = new Map<string, Types.ObjectId[]>();
+
+  for (const p of players) {
+    const candidates = [p.name, p.fullName, ...(Array.isArray(p.aliases) ? p.aliases : [])];
+    let matchedProfile: CskSquadPlayerProfile | null = null;
+    for (const c of candidates) {
+      const found = getCskPlayerProfile(c);
+      if (found) {
+        matchedProfile = found;
+        break;
+      }
+    }
+    if (!matchedProfile) continue;
+
+    let changed = false;
+    if (p.iplTeamId !== 'IPL_CSK') {
+      p.iplTeamId = 'IPL_CSK';
+      changed = true;
+    }
+    if (!p.fullName) {
+      p.fullName = matchedProfile.fullName;
+      changed = true;
+    }
+    if (!p.country || (matchedProfile.country !== 'India' && p.country === 'India')) {
+      p.country = matchedProfile.country;
+      changed = true;
+    }
+    if (!p.nationalTeamId || (matchedProfile.nationalTeamId !== 'INT_IND' && p.nationalTeamId === 'INT_IND')) {
+      p.nationalTeamId = matchedProfile.nationalTeamId;
+      changed = true;
+    }
+
+    if (changed) {
+      await p.save();
+      updatedPlayers++;
+    }
+
+    const ownerKey = p.createdBy ? p.createdBy.toString() : 'global';
+    const arr = cskPlayerIdsByOwner.get(ownerKey) || [];
+    arr.push(p._id as Types.ObjectId);
+    cskPlayerIdsByOwner.set(ownerKey, arr);
+  }
+
+  let updatedTeams = 0;
+  const iplTeamFilter: any = {
+    ...(userId ? { createdBy: userId } : {}),
+    $or: [{ teamId: /^IPL_/i }, { teamType: 'ipl' }],
+  };
+  const iplTeams = await Team.find(iplTeamFilter);
+  const allCskIds = new Set(Array.from(cskPlayerIdsByOwner.values()).flat().map((id) => id.toString()));
+
+  for (const team of iplTeams) {
+    const isCsk = team.teamId === 'IPL_CSK' || /chennai\s+super\s+kings/i.test(team.name || '');
+    const ownerKey = (team as any).createdBy ? (team as any).createdBy.toString() : 'global';
+    const ownerCskIds = cskPlayerIdsByOwner.get(ownerKey) || [];
+
+    if (isCsk) {
+      const existingSet = new Set((team.players || []).map((id: any) => id.toString()));
+      let teamChanged = false;
+      for (const pId of ownerCskIds) {
+        if (!existingSet.has(pId.toString())) {
+          team.players.push(pId);
+          existingSet.add(pId.toString());
+          teamChanged = true;
+        }
+      }
+      if (teamChanged) {
+        await team.save();
+        updatedTeams++;
+      }
+    } else if (Array.isArray(team.players) && team.players.length > 0 && allCskIds.size > 0) {
+      const filtered = team.players.filter((id: any) => !allCskIds.has(id.toString()));
+      if (filtered.length !== team.players.length) {
+        team.players = filtered as any;
+        await team.save();
+        updatedTeams++;
+      }
+    }
+  }
+
+  return { updatedPlayers, updatedTeams };
+}
+
 export class NameMappingService {
   /**
    * Normalize a name for resilient lookup:

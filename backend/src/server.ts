@@ -95,6 +95,18 @@ app.listen(Number(PORT), '0.0.0.0', () => {
   console.log(`📱 Mobile / LAN Endpoint: http://192.168.1.78:${PORT}/api`);
   console.log(`💻 Localhost Endpoint:    http://localhost:${PORT}/api`);
 
+  // Ensure CSK XI players have CSK team logo assigned on startup
+  import('./services/NameMappingService')
+    .then(({ syncCskSquadTeamAssignments }) => syncCskSquadTeamAssignments())
+    .then((res) => {
+      if (res.updatedPlayers > 0 || res.updatedTeams > 0) {
+        console.log(`🦁 [CSK Sync] Updated ${res.updatedPlayers} players and ${res.updatedTeams} teams with IPL_CSK.`);
+      }
+    })
+    .catch((err) => {
+      console.warn('[CSK Sync] Startup sync skipped/failed:', err?.message || err);
+    });
+
   // Start Automated Stats & Records Background Sync Scheduler
   import('./services/AutoUpdateService')
     .then(({ AutoUpdateService }) => {

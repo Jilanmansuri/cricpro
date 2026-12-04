@@ -387,6 +387,7 @@ function formatTeamInfo(teamDoc: any) {
   const meta = TEAM_META_MAP[teamId] || {};
   const name = teamDoc.displayName || teamDoc.officialName || teamDoc.name || 'Team';
   return {
+    teamId: teamId || undefined,
     name,
     shortName: meta.shortName || teamDoc.shortName || teamDoc.abbreviation || name.slice(0, 3).toUpperCase(),
     flag: meta.flag || (teamDoc.teamType === 'international' ? '🇮🇳' : '🏏'),
@@ -2242,7 +2243,7 @@ export const deletePlayerNameMapping = async (req: Request, res: Response): Prom
 export const applyNameMappingsToExistingData = async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as any).user?._id;
-    const { NameMappingService } = await import('../services/NameMappingService');
+    const { NameMappingService, syncCskSquadTeamAssignments } = await import('../services/NameMappingService');
     const { Player } = await import('../models/Player');
     const { PlayerMatchStats } = await import('../models/PlayerMatchStats');
     const { CareerStats } = await import('../models/CareerStats');
@@ -2289,10 +2290,11 @@ export const applyNameMappingsToExistingData = async (req: Request, res: Respons
       }
     }
 
+    const cskSync = await syncCskSquadTeamAssignments(userId);
     cacheManager.invalidateAllStats();
     res.json({
       success: true,
-      message: `Applied mappings to existing records: ${renamedCount} renamed, ${mergedCount} merged.`,
+      message: `Applied mappings to existing records: ${renamedCount} renamed, ${mergedCount} merged, ${cskSync.updatedPlayers} CSK logos updated.`,
       data: { renamedCount, mergedCount },
     });
   } catch (error: any) {

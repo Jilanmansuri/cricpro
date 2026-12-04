@@ -57,26 +57,17 @@ const INT_FLAGS: Record<string, any> = {
   BER: require('../assets/international/bm.svg'),
 };
 
-// Fuzzy/Alias Resolver to canonical key
-export const getTeamAsset = (teamIdentifier?: string | null): any => {
+// Fuzzy/Alias Resolver for IPL franchise assets only
+export const getIplAsset = (teamIdentifier?: string | null): any => {
   if (!teamIdentifier) return null;
   const clean = teamIdentifier.toUpperCase().trim();
 
-  // 1. Direct key match (e.g. "CSK", "IND")
   if (IPL_LOGOS[clean]) return IPL_LOGOS[clean];
-  if (INT_FLAGS[clean]) return INT_FLAGS[clean];
-
-  // 2. Prefix strip (e.g. "IPL_CSK" -> "CSK", "INT_IND" -> "IND")
   if (clean.startsWith('IPL_')) {
     const key = clean.replace('IPL_', '');
     if (IPL_LOGOS[key]) return IPL_LOGOS[key];
   }
-  if (clean.startsWith('INT_')) {
-    const key = clean.replace('INT_', '');
-    if (INT_FLAGS[key]) return INT_FLAGS[key];
-  }
 
-  // 3. Name-based match for IPL
   if (clean.includes('CHENNAI') || clean.includes('SUPER KINGS')) return IPL_LOGOS.CSK;
   if (clean.includes('DELHI') || clean.includes('DAREDEVILS')) return IPL_LOGOS.DC;
   if (clean.includes('GUJARAT') || clean.includes('TITANS')) return IPL_LOGOS.GT;
@@ -88,7 +79,27 @@ export const getTeamAsset = (teamIdentifier?: string | null): any => {
   if (clean.includes('RAJASTHAN') || clean.includes('ROYALS')) return IPL_LOGOS.RR;
   if (clean.includes('HYDERABAD') || clean.includes('SUNRISERS')) return IPL_LOGOS.SRH;
 
-  // 4. Name-based match for International
+  return null;
+};
+
+// Fuzzy/Alias Resolver to canonical key
+export const getTeamAsset = (teamIdentifier?: string | null): any => {
+  if (!teamIdentifier) return null;
+  const iplAsset = getIplAsset(teamIdentifier);
+  if (iplAsset) return iplAsset;
+
+  const clean = teamIdentifier.toUpperCase().trim();
+
+  // 1. Direct International key match (e.g. "IND")
+  if (INT_FLAGS[clean]) return INT_FLAGS[clean];
+
+  // 2. Prefix strip (e.g. "INT_IND" -> "IND")
+  if (clean.startsWith('INT_')) {
+    const key = clean.replace('INT_', '');
+    if (INT_FLAGS[key]) return INT_FLAGS[key];
+  }
+
+  // 3. Name-based match for International
   if (clean.includes('INDIA') || clean.includes('BHARAT')) return INT_FLAGS.IND;
   if (clean.includes('AUSTRALIA')) return INT_FLAGS.AUS;
   if (clean.includes('ENGLAND')) return INT_FLAGS.ENG;
@@ -134,7 +145,8 @@ export const getPlayerCountryAsset = (playerName?: string | null): any => {
   const isIndian = [
     'sharma', 'yadav', 'samson', 'gill', 'gaikwad', 'pandya',
     'bumrah', 'siraj', 'patel', 'arshdeep', 'kohli', 'rahul',
-    'pant', 'chahal', 'dube', 'iyer', 'jaiswal', 'singh', 'rinku'
+    'pant', 'chahal', 'dube', 'iyer', 'jaiswal', 'singh', 'rinku',
+    'ayush mhatre', 'anshul kamboj', 'khaleel ahmed'
   ].some(sub => clean.includes(sub));
 
   if (isIndian) return INT_FLAGS.IND;
@@ -142,7 +154,8 @@ export const getPlayerCountryAsset = (playerName?: string | null): any => {
   // South African Cricketers
   const isSouthAfrican = [
     'ferreira', 'naicker', 'marco', 'kg', 'khoza', 'klaasen',
-    'de kock', 'rabada', 'miller', 'bavuma', 'nortje', 'stubbs'
+    'de kock', 'rabada', 'miller', 'bavuma', 'nortje', 'stubbs',
+    'dewald brevis'
   ].some(sub => clean.includes(sub));
 
   if (isSouthAfrican) return INT_FLAGS.SA;
@@ -154,6 +167,10 @@ export const getPlayerCountryAsset = (playerName?: string | null): any => {
   ].some(sub => clean.includes(sub));
 
   if (isAustralian) return INT_FLAGS.AUS;
+
+  if (clean.includes('jamie overton')) return INT_FLAGS.ENG;
+  if (clean.includes('noor ahmad')) return INT_FLAGS.AFG;
+  if (clean.includes('akeal hosein')) return INT_FLAGS.WI;
 
   return null;
 };
@@ -185,12 +202,19 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
   containerStyle,
   borderRadius,
 }) => {
-  // If player is explicitly Indian / known country, ensure correct asset resolution
+  // Explicit IPL franchise logos always take priority over player nationality fallbacks
+  const explicitIplAsset =
+    getIplAsset(shortName) ||
+    getIplAsset(teamId) ||
+    getIplAsset(teamName);
+
+  // If player is explicitly Indian / known country, ensure correct asset resolution for international views
   const playerAsset = playerName ? getPlayerCountryAsset(playerName) : null;
   const countryAsset = country ? getTeamAsset(country) : null;
 
   // Check local assets in priority order
   const localAsset =
+    explicitIplAsset ||
     countryAsset ||
     getTeamAsset(shortName) ||
     getTeamAsset(teamId) ||

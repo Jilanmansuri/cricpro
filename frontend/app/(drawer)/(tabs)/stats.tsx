@@ -382,8 +382,8 @@ export default function StatsLeaderboardTab() {
                       shortName={team.shortName}
                       teamName={team.name}
                       teamId={team.teamId}
-                      playerName={displayName}
-                      country={player.country}
+                      playerName={selectedDivision === 'ipl' ? undefined : displayName}
+                      country={selectedDivision === 'ipl' ? undefined : player.country}
                       logoUrl={team.logo}
                       fallbackEmoji={team.flag}
                       size={14}
@@ -481,8 +481,8 @@ export default function StatsLeaderboardTab() {
                       shortName={team.shortName}
                       teamName={team.name}
                       teamId={team.teamId}
-                      playerName={displayName}
-                      country={player.country}
+                      playerName={selectedDivision === 'ipl' ? undefined : displayName}
+                      country={selectedDivision === 'ipl' ? undefined : player.country}
                       logoUrl={team.logo}
                       fallbackEmoji={team.flag}
                       size={14}
@@ -577,8 +577,8 @@ export default function StatsLeaderboardTab() {
                       shortName={team.shortName}
                       teamName={team.name}
                       teamId={team.teamId}
-                      playerName={displayName}
-                      country={player.country}
+                      playerName={selectedDivision === 'ipl' ? undefined : displayName}
+                      country={selectedDivision === 'ipl' ? undefined : player.country}
                       logoUrl={team.logo}
                       fallbackEmoji={team.flag}
                       size={14}
