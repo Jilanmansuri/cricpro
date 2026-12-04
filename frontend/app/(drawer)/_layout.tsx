@@ -150,6 +150,13 @@ export default function DrawerLayout() {
           </TouchableOpacity>
 
           <TouchableOpacity
+            style={[styles.menuItem, pathname.includes('/ipl') && { backgroundColor: colors.surfaceLighter }]}
+            onPress={() => handleNavigate('/(drawer)/ipl')}
+          >
+            <Text style={[styles.menuText, { color: pathname.includes('/ipl') ? '#F59E0B' : colors.text }]}>⚡ IPL Hub</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={[styles.menuItem, pathname.includes('records') && { backgroundColor: colors.surfaceLighter }]}
             onPress={() => handleNavigate('/(drawer)/records')}
           >

@@ -20,6 +20,8 @@ import {
   ALL_DEFAULT_MAPPINGS,
   CSK_DEFAULT_TEAM_NAME,
   CSK_DEFAULT_MASTER_ID,
+  CSK_PLAYING_XI_ORDER,
+  CSK_DEFAULT_BOWLERS,
   PlayerNameMappingItem,
   buildMappingLookup,
   buildTeamMappingLookup,
@@ -636,6 +638,69 @@ export default function ManualMatchEntry() {
 
     // Switch to Review tab to see complete scorecard with user filled missing items
     setActiveTab(4);
+  };
+
+  const loadCskBattingXI = () => {
+    const applyXI = () => {
+      setBatting(
+        CSK_PLAYING_XI_ORDER.map((playerName, idx) => ({
+          id: `csk_bat_${Date.now()}_${idx}`,
+          name: playerName,
+          outStatus: 'out',
+          runs: '0',
+          balls: '0',
+          fours: '0',
+          sixes: '0',
+          dismissalText: '',
+          dismissalType: '',
+          fielder: '',
+          bowler: '',
+        }))
+      );
+    };
+    const hasFilled = batting.some((b) => b.name && b.name.trim() !== '');
+    if (hasFilled) {
+      Alert.alert(
+        'Load CSK Playing XI?',
+        'Team 1 batting list me aapke 11 CSK players (Sanju Samson se Akeal Hosein) bhar diye jayenge.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Load XI', onPress: applyXI },
+        ]
+      );
+    } else {
+      applyXI();
+    }
+  };
+
+  const loadCskBowlingUnit = () => {
+    const applyBowlers = () => {
+      setTeamABowling(
+        CSK_DEFAULT_BOWLERS.map((playerName, idx) => ({
+          id: `csk_bowl_${Date.now()}_${idx}`,
+          name: playerName,
+          overs: '4',
+          maidens: '0',
+          runs: '0',
+          wickets: '0',
+          hattricks: '0',
+          fiveWickets: '0',
+        }))
+      );
+    };
+    const hasFilled = teamABowling.some((b) => b.name && b.name.trim() !== '');
+    if (hasFilled) {
+      Alert.alert(
+        'Load CSK Bowlers?',
+        'Team 1 bowling list me CSK bowlers (Khaleel, Kamboj, Noor, Akeal, Overton, Dube) load kiye jayenge.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Load Bowlers', onPress: applyBowlers },
+        ]
+      );
+    } else {
+      applyBowlers();
+    }
   };
 
   const addBatsman = () => {
@@ -1443,12 +1508,27 @@ export default function ManualMatchEntry() {
             {battingInnings === 'teamA' ? (
               <>
                 <View style={styles.headerRow}>
-                  <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                  <Text style={[styles.sectionTitle, { color: colors.text, flex: 1 }]} numberOfLines={1}>
                     {matchInfo.teamName || 'Team 1'} Batting (Inn 1)
                   </Text>
-                  <TouchableOpacity onPress={addBatsman}>
-                    <Text style={[styles.addText, { color: colors.primary }]}>+ Add Batsman</Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <TouchableOpacity
+                      onPress={loadCskBattingXI}
+                      style={{
+                        backgroundColor: '#F59E0B20',
+                        borderColor: '#F59E0B70',
+                        borderWidth: 1,
+                        paddingHorizontal: 9,
+                        paddingVertical: 4,
+                        borderRadius: 12,
+                      }}
+                    >
+                      <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '800' }}>⚡ Load CSK XI</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={addBatsman}>
+                      <Text style={[styles.addText, { color: colors.primary }]}>+ Add</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {batting.length === 0 ? (
@@ -1829,12 +1909,27 @@ export default function ManualMatchEntry() {
             ) : (
               <>
                 <View style={styles.headerRow}>
-                  <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                  <Text style={[styles.sectionTitle, { color: colors.text, flex: 1 }]} numberOfLines={1}>
                     {matchInfo.teamName || 'Team 1'} Bowling (Inn 2)
                   </Text>
-                  <TouchableOpacity onPress={addTeamABowler}>
-                    <Text style={[styles.addText, { color: colors.primary }]}>+ Add Bowler</Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <TouchableOpacity
+                      onPress={loadCskBowlingUnit}
+                      style={{
+                        backgroundColor: '#F59E0B20',
+                        borderColor: '#F59E0B70',
+                        borderWidth: 1,
+                        paddingHorizontal: 9,
+                        paddingVertical: 4,
+                        borderRadius: 12,
+                      }}
+                    >
+                      <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '800' }}>⚡ CSK Bowlers</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={addTeamABowler}>
+                      <Text style={[styles.addText, { color: colors.primary }]}>+ Add</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {teamABowling.length === 0 ? (

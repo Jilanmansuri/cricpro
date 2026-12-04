@@ -687,4 +687,37 @@ export const assignMatchTournament = async (req: Request, res: Response): Promis
   }
 };
 
-export default { getMatches, getMatchById, checkDuplicateMatch, uploadScorecard, exportScorecard, bulkExportMatches, deleteMatchById, assignMatchTournament };
+export const updateMatchStage = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?._id;
+    const stage = String(req.body.stage || 'league').toLowerCase().trim();
+    const allowed = ['league', 'qualifier1', 'eliminator', 'qualifier2', 'final'];
+    if (!allowed.includes(stage)) {
+      res.status(400).json({ success: false, message: `Invalid stage. Must be one of: ${allowed.join(', ')}` });
+      return;
+    }
+
+    const match = await matchRepository.findById(req.params.id);
+    if (!match) {
+      res.status(404).json({ success: false, message: 'Match not found' });
+      return;
+    }
+    if (userId && match.createdBy && match.createdBy.toString() !== userId.toString()) {
+      res.status(403).json({ success: false, message: 'Not authorized to update this match' });
+      return;
+    }
+
+    match.stage = stage as any;
+    await match.save();
+    const updated = await matchRepository.findById(req.params.id, ['teamA', 'teamB', 'venueId', 'mvp', 'tournamentId']);
+    res.json({
+      success: true,
+      message: `Match assigned to stage: ${stage}`,
+      data: updated,
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to update match stage' });
+  }
+};
+
+export default { getMatches, getMatchById, checkDuplicateMatch, uploadScorecard, exportScorecard, bulkExportMatches, deleteMatchById, assignMatchTournament, updateMatchStage };

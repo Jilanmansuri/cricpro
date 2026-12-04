@@ -14,6 +14,29 @@ export interface PlayerNameMappingItem {
 export const CSK_DEFAULT_TEAM_NAME = 'Chennai Super Kings';
 export const CSK_DEFAULT_MASTER_ID = 'IPL_CSK';
 
+export const CSK_PLAYING_XI_ORDER: string[] = [
+  'Sanju Samson',
+  'Ruturaj Gaikwad',
+  'Ayush Mhatre',
+  'Dewald Brevis',
+  'Shivam Dube',
+  'Jamie Overton',
+  'Urvil Patel',
+  'Anshul Kamboj',
+  'Noor Ahmad',
+  'Khaleel Ahmed',
+  'Akeal Hosein',
+];
+
+export const CSK_DEFAULT_BOWLERS: string[] = [
+  'Khaleel Ahmed',
+  'Anshul Kamboj',
+  'Noor Ahmad',
+  'Akeal Hosein',
+  'Jamie Overton',
+  'Shivam Dube',
+];
+
 export const DEFAULT_PLAYER_NAME_MAPPINGS: PlayerNameMappingItem[] = [
   { mappingType: 'player', sourceName: 'm darshan', rawSourceName: 'M Darshan', targetName: 'Sanju Samson', teamTag: 'CSK', isDefault: true, isActive: true },
   { mappingType: 'player', sourceName: 'r gautam', rawSourceName: 'R Gautam', targetName: 'Ruturaj Gaikwad', teamTag: 'CSK', isDefault: true, isActive: true },

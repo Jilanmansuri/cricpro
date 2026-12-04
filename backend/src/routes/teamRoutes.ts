@@ -8,9 +8,12 @@ import {
   bulkImportTeams,
   getTeamHeadToHead,
   triggerAutoUpdate,
-  getAutoUpdateStatus
+  getAutoUpdateStatus,
+  getIplOverview,
+  getTeamPlayerStats,
+  exportIplReport
 } from '../controllers/teamController';
-import { protect } from '../middlewares/authMiddleware';
+import { protect, optionalProtect } from '../middlewares/authMiddleware';
 import { createTeamValidator } from '../validators/schemas';
 import { validateFields } from '../middlewares/validationMiddleware';
 
@@ -20,6 +23,8 @@ router.post('/bulk-import', protect, bulkImportTeams);
 router.post('/resolve', protect, resolveTeam);
 router.get('/master/:teamId', protect, getTeamByTeamId);
 
+router.get('/ipl/overview', optionalProtect, getIplOverview);
+router.get('/ipl/export', optionalProtect, exportIplReport);
 router.get('/head-to-head', getTeamHeadToHead);
 router.get('/head-to-head/:id', getTeamHeadToHead);
 
@@ -27,7 +32,8 @@ router.post('/sync-stats', triggerAutoUpdate);
 router.get('/sync-status', getAutoUpdateStatus);
 
 router.post('/', protect, createTeamValidator, validateFields, createTeam);
-router.get('/', getTeams);
+router.get('/', optionalProtect, getTeams);
+router.get('/:id/player-stats', optionalProtect, getTeamPlayerStats);
 router.get('/:id', getTeamById);
 
 export default router;

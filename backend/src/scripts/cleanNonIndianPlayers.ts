@@ -5,7 +5,7 @@ import path from 'path';
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
 const INDIAN_PLAYERS_META: Record<string, { fullName: string; iplTeamId: string }> = {
-  'S Samson': { fullName: 'Sanju Samson', iplTeamId: 'IPL_RR' },
+  'S Samson': { fullName: 'Sanju Samson', iplTeamId: 'IPL_CSK' },
   'A Sharma': { fullName: 'Abhishek Sharma', iplTeamId: 'IPL_SRH' },
   'S Gill': { fullName: 'Shubman Gill', iplTeamId: 'IPL_GT' },
   'S Yadav': { fullName: 'Suryakumar Yadav', iplTeamId: 'IPL_MI' },

@@ -7,7 +7,8 @@ import {
   exportScorecard,
   bulkExportMatches,
   deleteMatchById,
-  assignMatchTournament
+  assignMatchTournament,
+  updateMatchStage
 } from '../controllers/matchController';
 import { saveManualMatch } from '../controllers/manualMatchController';
 import { protect, optionalProtect } from '../middlewares/authMiddleware';
@@ -24,6 +25,7 @@ router.post('/upload', optionalProtect, upload.array('scorecard', 5), uploadScor
 router.post('/save', protect, saveMatchValidator, validateFields, saveManualMatch);
 router.get('/:id/export', protect, exportScorecard);
 router.patch('/:id/tournament', protect, assignMatchTournament);
+router.patch('/:id/stage', protect, updateMatchStage);
 router.delete('/:id', protect, deleteMatchById);
 router.get('/:id', protect, getMatchById);
 

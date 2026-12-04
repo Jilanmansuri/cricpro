@@ -25,6 +25,12 @@ const MatchSchema = new Schema<IMatch>(
       type: String,
       index: true,
     },
+    stage: {
+      type: String,
+      enum: ['league', 'qualifier1', 'eliminator', 'qualifier2', 'final'],
+      default: 'league',
+      index: true,
+    },
     teamA: {
       type: Schema.Types.ObjectId,
       ref: 'Team',

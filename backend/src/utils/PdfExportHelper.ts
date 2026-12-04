@@ -354,6 +354,288 @@ export class PdfExportHelper {
       }
     });
   }
+
+  public static async generateIplSeasonReportPdf(reportData: {
+    tournamentName?: string;
+    pointsTable: any[];
+    matches: any[];
+    leaders: {
+      orangeCap?: any[];
+      purpleCap?: any[];
+      mvps?: any[];
+    };
+    cskH2H?: any[];
+    cskPlayers?: any[];
+  }): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      try {
+        const doc = new PDFDocument({
+          size: 'A4',
+          margin: 36,
+          bufferPages: true,
+          info: {
+            Title: 'CricStats Pro - IPL Season Report',
+            Author: 'CricStats Pro',
+            Subject: 'IPL Standings, Leaders, CSK Squad & Match Results',
+          },
+        });
+
+        const buffers: Buffer[] = [];
+        doc.on('data', (chunk) => buffers.push(chunk));
+        doc.on('end', () => resolve(Buffer.concat(buffers)));
+        doc.on('error', (err) => reject(err));
+
+        const pageMargin = 36;
+        const contentWidth = doc.page.width - pageMargin * 2;
+        const seasonTitle = reportData.tournamentName || 'ALL IPL SEASON';
+
+        const ensureSpace = (needed: number) => {
+          if (doc.y + needed > doc.page.height - 50) {
+            doc.addPage();
+            doc.y = 42;
+          }
+        };
+
+        const drawSectionHeading = (title: string, accent = '#0284C7') => {
+          ensureSpace(40);
+          const y = doc.y;
+          doc.rect(pageMargin, y, 4, 14).fill(accent);
+          doc.fillColor('#0F172A').fontSize(11).font('Helvetica-Bold').text(title, pageMargin + 10, y + 1);
+          doc.y = y + 22;
+        };
+
+        // Cover Header
+        doc.rect(pageMargin, doc.y, contentWidth, 58).fill('#0F172A');
+        doc
+          .fillColor('#F59E0B')
+          .fontSize(15)
+          .font('Helvetica-Bold')
+          .text('CRICSTATS PRO • IPL SEASON REPORT', pageMargin + 14, 48, { characterSpacing: 0.8 });
+        doc
+          .fillColor('#94A3B8')
+          .fontSize(9.5)
+          .font('Helvetica')
+          .text(
+            `${seasonTitle.toUpperCase()}   |   MATCHES: ${reportData.matches?.length || 0}   |   GENERATED: ${new Date().toLocaleDateString()}`,
+            pageMargin + 14,
+            70
+          );
+        doc.y = 112;
+
+        // 1. Points Table
+        drawSectionHeading('IPL POINTS TABLE', '#0284C7');
+        const ptCols = [
+          { label: '#', x: pageMargin + 6, w: 20, align: 'left' as const },
+          { label: 'TEAM', x: pageMargin + 28, w: 200, align: 'left' as const },
+          { label: 'P', x: pageMargin + 235, w: 34, align: 'right' as const },
+          { label: 'W', x: pageMargin + 272, w: 34, align: 'right' as const },
+          { label: 'L', x: pageMargin + 309, w: 34, align: 'right' as const },
+          { label: 'T', x: pageMargin + 346, w: 30, align: 'right' as const },
+          { label: 'NRR', x: pageMargin + 382, w: 72, align: 'right' as const },
+          { label: 'PTS', x: pageMargin + 462, w: 50, align: 'right' as const },
+        ];
+        let cy = doc.y;
+        doc.rect(pageMargin, cy, contentWidth, 20).fill('#E2E8F0');
+        ptCols.forEach((c) => {
+          doc.fillColor('#334155').fontSize(8).font('Helvetica-Bold').text(c.label, c.x, cy + 6, { width: c.w, align: c.align });
+        });
+        cy += 20;
+
+        (reportData.pointsTable || []).forEach((row: any, idx: number) => {
+          ensureSpace(22);
+          if (doc.y < cy - 50) cy = doc.y;
+          const isCsk = row.team?.teamId === 'IPL_CSK';
+          const bg = isCsk ? '#FEF3C7' : idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+          doc.rect(pageMargin, cy, contentWidth, 19).fill(bg);
+          if (idx === 3) {
+            doc.strokeColor('#10B981').lineWidth(1).moveTo(pageMargin, cy + 19).lineTo(pageMargin + contentWidth, cy + 19).stroke();
+          }
+          const nrrStr = row.nrr >= 0 ? `+${Number(row.nrr).toFixed(3)}` : Number(row.nrr).toFixed(3);
+          const vals = [
+            String(idx + 1),
+            String(row.team?.name || row.team?.shortName || 'Team'),
+            String(row.played ?? 0),
+            String(row.won ?? 0),
+            String(row.lost ?? 0),
+            String(row.tied ?? 0),
+            nrrStr,
+            String(row.points ?? 0),
+          ];
+          vals.forEach((v, cIdx) => {
+            doc
+              .fillColor(cIdx === 7 ? '#0284C7' : '#0F172A')
+              .fontSize(8.5)
+              .font(isCsk || cIdx === 7 ? 'Helvetica-Bold' : 'Helvetica')
+              .text(v, ptCols[cIdx].x, cy + 5, { width: ptCols[cIdx].w, align: ptCols[cIdx].align });
+          });
+          cy += 19;
+        });
+        doc.y = cy + 16;
+
+        // 2. Orange Cap & Purple Cap Leaders
+        const orangeCap = reportData.leaders?.orangeCap || [];
+        const purpleCap = reportData.leaders?.purpleCap || [];
+
+        if (orangeCap.length > 0) {
+          drawSectionHeading('ORANGE CAP LEADERS (MOST RUNS)', '#EA580C');
+          let oy = doc.y;
+          doc.rect(pageMargin, oy, contentWidth, 18).fill('#FFEDD5');
+          doc.fillColor('#9A3412').fontSize(8).font('Helvetica-Bold')
+            .text('#', pageMargin + 6, oy + 5)
+            .text('BATTER', pageMargin + 28, oy + 5)
+            .text('TEAM', pageMargin + 210, oy + 5)
+            .text('M', pageMargin + 290, oy + 5, { width: 32, align: 'right' })
+            .text('RUNS', pageMargin + 335, oy + 5, { width: 45, align: 'right' })
+            .text('SR', pageMargin + 390, oy + 5, { width: 48, align: 'right' })
+            .text('4s/6s', pageMargin + 448, oy + 5, { width: 64, align: 'right' });
+          oy += 18;
+          orangeCap.slice(0, 8).forEach((p: any, idx: number) => {
+            ensureSpace(20);
+            if (doc.y < oy - 50) oy = doc.y;
+            doc.rect(pageMargin, oy, contentWidth, 18).fill(idx % 2 === 0 ? '#FFFFFF' : '#FFF7ED');
+            doc.fillColor('#0F172A').fontSize(8.5).font('Helvetica-Bold').text(String(idx + 1), pageMargin + 6, oy + 5);
+            doc.font('Helvetica').text(p.name || 'Player', pageMargin + 28, oy + 5, { width: 175 });
+            doc.text(p.teamShortName || '-', pageMargin + 210, oy + 5, { width: 70 });
+            doc.text(String(p.matches ?? 0), pageMargin + 290, oy + 5, { width: 32, align: 'right' });
+            doc.font('Helvetica-Bold').text(String(p.runs ?? 0), pageMargin + 335, oy + 5, { width: 45, align: 'right' });
+            doc.font('Helvetica').text(String(p.strikeRate ?? 0), pageMargin + 390, oy + 5, { width: 48, align: 'right' });
+            doc.text(`${p.fours ?? 0}/${p.sixes ?? 0}`, pageMargin + 448, oy + 5, { width: 64, align: 'right' });
+            oy += 18;
+          });
+          doc.y = oy + 14;
+        }
+
+        if (purpleCap.length > 0) {
+          drawSectionHeading('PURPLE CAP LEADERS (MOST WICKETS)', '#7C3AED');
+          let py = doc.y;
+          doc.rect(pageMargin, py, contentWidth, 18).fill('#F3E8FF');
+          doc.fillColor('#5B21B6').fontSize(8).font('Helvetica-Bold')
+            .text('#', pageMargin + 6, py + 5)
+            .text('BOWLER', pageMargin + 28, py + 5)
+            .text('TEAM', pageMargin + 210, py + 5)
+            .text('M', pageMargin + 290, py + 5, { width: 32, align: 'right' })
+            .text('WKTS', pageMargin + 335, py + 5, { width: 45, align: 'right' })
+            .text('ECON', pageMargin + 390, py + 5, { width: 48, align: 'right' })
+            .text('BEST', pageMargin + 448, py + 5, { width: 64, align: 'right' });
+          py += 18;
+          purpleCap.slice(0, 8).forEach((p: any, idx: number) => {
+            ensureSpace(20);
+            if (doc.y < py - 50) py = doc.y;
+            doc.rect(pageMargin, py, contentWidth, 18).fill(idx % 2 === 0 ? '#FFFFFF' : '#FAF5FF');
+            doc.fillColor('#0F172A').fontSize(8.5).font('Helvetica-Bold').text(String(idx + 1), pageMargin + 6, py + 5);
+            doc.font('Helvetica').text(p.name || 'Bowler', pageMargin + 28, py + 5, { width: 175 });
+            doc.text(p.teamShortName || '-', pageMargin + 210, py + 5, { width: 70 });
+            doc.text(String(p.matches ?? 0), pageMargin + 290, py + 5, { width: 32, align: 'right' });
+            doc.font('Helvetica-Bold').text(String(p.wickets ?? 0), pageMargin + 335, py + 5, { width: 45, align: 'right' });
+            doc.font('Helvetica').text(String(p.economy ?? 0), pageMargin + 390, py + 5, { width: 48, align: 'right' });
+            doc.text(p.bestFigures || '-', pageMargin + 448, py + 5, { width: 64, align: 'right' });
+            py += 18;
+          });
+          doc.y = py + 14;
+        }
+
+        // 3. CSK Squad Stats
+        if (reportData.cskPlayers && reportData.cskPlayers.length > 0) {
+          drawSectionHeading('CHENNAI SUPER KINGS (MY TEAM) SQUAD STATS', '#D97706');
+          let sy = doc.y;
+          doc.rect(pageMargin, sy, contentWidth, 18).fill('#FEF3C7');
+          doc.fillColor('#92400E').fontSize(8).font('Helvetica-Bold')
+            .text('PLAYER', pageMargin + 8, sy + 5)
+            .text('M', pageMargin + 210, sy + 5, { width: 30, align: 'right' })
+            .text('RUNS', pageMargin + 250, sy + 5, { width: 45, align: 'right' })
+            .text('SR', pageMargin + 305, sy + 5, { width: 45, align: 'right' })
+            .text('WKTS', pageMargin + 360, sy + 5, { width: 45, align: 'right' })
+            .text('ECON', pageMargin + 415, sy + 5, { width: 45, align: 'right' })
+            .text('C/ST', pageMargin + 468, sy + 5, { width: 44, align: 'right' });
+          sy += 18;
+          reportData.cskPlayers.forEach((p: any, idx: number) => {
+            ensureSpace(20);
+            if (doc.y < sy - 50) sy = doc.y;
+            doc.rect(pageMargin, sy, contentWidth, 18).fill(idx % 2 === 0 ? '#FFFFFF' : '#FFFBEB');
+            doc.fillColor('#0F172A').fontSize(8.5).font('Helvetica-Bold')
+              .text(p.fullName || p.name || 'Player', pageMargin + 8, sy + 5, { width: 195 });
+            doc.font('Helvetica')
+              .text(String(p.matches ?? 0), pageMargin + 210, sy + 5, { width: 30, align: 'right' })
+              .text(String(p.batting?.runs ?? 0), pageMargin + 250, sy + 5, { width: 45, align: 'right' })
+              .text(String(p.batting?.strikeRate ?? 0), pageMargin + 305, sy + 5, { width: 45, align: 'right' })
+              .text(String(p.bowling?.wickets ?? 0), pageMargin + 360, sy + 5, { width: 45, align: 'right' })
+              .text(String(p.bowling?.economy ?? 0), pageMargin + 415, sy + 5, { width: 45, align: 'right' })
+              .text(`${p.fielding?.catches ?? 0}/${p.fielding?.stumpings ?? 0}`, pageMargin + 468, sy + 5, { width: 44, align: 'right' });
+            sy += 18;
+          });
+          doc.y = sy + 14;
+        }
+
+        // 4. CSK Head-to-Head
+        if (reportData.cskH2H && reportData.cskH2H.length > 0) {
+          drawSectionHeading('CSK HEAD-TO-HEAD VS ALL IPL TEAMS', '#0F766E');
+          let hy = doc.y;
+          doc.rect(pageMargin, hy, contentWidth, 18).fill('#CCFBF1');
+          doc.fillColor('#115E59').fontSize(8).font('Helvetica-Bold')
+            .text('OPPONENT', pageMargin + 8, hy + 5)
+            .text('P', pageMargin + 230, hy + 5, { width: 35, align: 'right' })
+            .text('W', pageMargin + 275, hy + 5, { width: 35, align: 'right' })
+            .text('L', pageMargin + 320, hy + 5, { width: 35, align: 'right' })
+            .text('WIN %', pageMargin + 370, hy + 5, { width: 55, align: 'right' })
+            .text('CSK BEST', pageMargin + 435, hy + 5, { width: 78, align: 'right' });
+          hy += 18;
+          reportData.cskH2H.forEach((h: any, idx: number) => {
+            ensureSpace(20);
+            if (doc.y < hy - 50) hy = doc.y;
+            doc.rect(pageMargin, hy, contentWidth, 18).fill(idx % 2 === 0 ? '#FFFFFF' : '#F0FDFA');
+            doc.fillColor('#0F172A').fontSize(8.5).font('Helvetica-Bold')
+              .text(h.opponent?.name || 'Team', pageMargin + 8, hy + 5, { width: 215 });
+            doc.font('Helvetica')
+              .text(String(h.played ?? 0), pageMargin + 230, hy + 5, { width: 35, align: 'right' })
+              .text(String(h.won ?? 0), pageMargin + 275, hy + 5, { width: 35, align: 'right' })
+              .text(String(h.lost ?? 0), pageMargin + 320, hy + 5, { width: 35, align: 'right' })
+              .text(`${h.winRate ?? 0}%`, pageMargin + 370, hy + 5, { width: 55, align: 'right' })
+              .text(String(h.cskHighest ?? '-'), pageMargin + 435, hy + 5, { width: 78, align: 'right' });
+            hy += 18;
+          });
+          doc.y = hy + 14;
+        }
+
+        // 5. Match Results Summary
+        if (reportData.matches && reportData.matches.length > 0) {
+          drawSectionHeading('IPL MATCHES SUMMARY', '#334155');
+          reportData.matches.slice(0, 40).forEach((m: any) => {
+            ensureSpace(28);
+            const tA = m.teamA?.shortName || m.teamA?.name || 'Team A';
+            const tB = m.teamB?.shortName || m.teamB?.name || 'Team B';
+            const sA = `${m.teamAScore?.runs ?? 0}/${m.teamAScore?.wickets ?? 0} (${m.teamAScore?.overs ?? 0})`;
+            const sB = `${m.teamBScore?.runs ?? 0}/${m.teamBScore?.wickets ?? 0} (${m.teamBScore?.overs ?? 0})`;
+            const dt = m.date ? new Date(m.date).toLocaleDateString(undefined, { dateStyle: 'short' }) : '';
+            doc.fillColor('#0F172A').fontSize(8.5).font('Helvetica-Bold')
+              .text(`${dt ? `[${dt}] ` : ''}${tA} ${sA}  vs  ${tB} ${sB}`, pageMargin + 6, doc.y);
+            if (m.result) {
+              doc.fillColor('#0284C7').fontSize(8).font('Helvetica').text(`   Result: ${m.result}`, pageMargin + 6, doc.y + 1);
+            }
+            doc.y += 4;
+          });
+        }
+
+        const pageRange = doc.bufferedPageRange();
+        for (let i = 0; i < pageRange.count; i++) {
+          doc.switchToPage(i);
+          doc
+            .fontSize(7.5)
+            .fillColor('#94A3B8')
+            .font('Helvetica')
+            .text(
+              `CricStats Pro • IPL Season Report • Page ${i + 1} of ${pageRange.count}`,
+              pageMargin,
+              doc.page.height - 24,
+              { align: 'center', width: contentWidth }
+            );
+        }
+
+        doc.end();
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
 }
 
 export default PdfExportHelper;

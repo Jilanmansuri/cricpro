@@ -157,6 +157,7 @@ export interface IMatch extends Document {
   date: Date;
   overs: number;
   format?: 'T20' | 'ODI' | 'Test' | string;
+  stage?: 'league' | 'qualifier1' | 'eliminator' | 'qualifier2' | 'final';
   teamA: Types.ObjectId;
   teamB: Types.ObjectId;
   teamAScore: {
