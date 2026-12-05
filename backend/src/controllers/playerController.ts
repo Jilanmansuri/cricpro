@@ -1023,9 +1023,52 @@ export const getLeaderboard = async (req: Request, res: Response): Promise<void>
     const playersList = await Player.find({ _id: { $in: playerIds } }).select('_id name fullName country nationalTeamId iplTeamId');
     const playerMap = new Map(playersList.map(p => [p._id.toString(), p]));
 
-    const { CareerStats } = await import('../models/CareerStats');
-    const careerDocs = await CareerStats.find({ playerId: { $in: playerIds } }).select('playerId mvps').lean();
-    const mvpMap = new Map(careerDocs.map((c: any) => [c.playerId.toString(), c.mvps || 0]));
+    // Compute MVPs strictly within the active division & format filter
+    const { Match } = await import('../models/Match');
+    const mvpMatchFilter: any = { mvp: { $exists: true, $ne: null } };
+    if (userId) mvpMatchFilter.createdBy = userId;
+    if (formatMatchIds !== null) mvpMatchFilter._id = { $in: formatMatchIds };
+    if (matchingTeamIds !== null) {
+      mvpMatchFilter.$or = [
+        { teamA: { $in: matchingTeamIds } },
+        { teamB: { $in: matchingTeamIds } }
+      ];
+    }
+    const mvpMatches = await Match.find(mvpMatchFilter)
+      .populate('mvp', 'name fullName country nationalTeamId iplTeamId')
+      .lean();
+
+    let eligibleMvpPairs: Set<string> | null = null;
+    if (matchingTeamIds !== null && mvpMatches.length > 0) {
+      const mvpPmsRows = await PlayerMatchStats.find({
+        matchId: { $in: mvpMatches.map((m: any) => m._id) },
+        teamId: { $in: matchingTeamIds },
+      })
+        .select('matchId playerId')
+        .lean();
+      eligibleMvpPairs = new Set(
+        mvpPmsRows.map((r: any) => `${r.matchId?.toString()}_${r.playerId?.toString()}`)
+      );
+    }
+
+    const divisionMvpCountMap = new Map<string, { count: number; player: any }>();
+    for (const m of mvpMatches as any[]) {
+      const p = m.mvp;
+      if (!p?._id) continue;
+      const pIdStr = p._id.toString();
+      if (eligibleMvpPairs !== null && !eligibleMvpPairs.has(`${m._id.toString()}_${pIdStr}`)) {
+        const isIntlFallback = division === 'international' && p.nationalTeamId === 'INT_IND';
+        const isIplFallback = division === 'ipl';
+        if (!isIntlFallback && !isIplFallback) continue;
+      }
+      const existing = divisionMvpCountMap.get(pIdStr) || { count: 0, player: p };
+      existing.count++;
+      divisionMvpCountMap.set(pIdStr, existing);
+    }
+
+    const mvpMap = new Map(
+      Array.from(divisionMvpCountMap.entries()).map(([id, entry]) => [id, entry.count])
+    );
 
     const topBatsmen = battingAgg.map(b => {
       const pDoc = playerMap.get(b._id?.toString());
@@ -1125,58 +1168,20 @@ export const getLeaderboard = async (req: Request, res: Response): Promise<void>
       };
     });
 
-    let topMvps: any[] = [];
-    if (formatMatchIds !== null) {
-      const { Match } = await import('../models/Match');
-      const mvpMatches = await Match.find({
-        _id: { $in: formatMatchIds },
-        mvp: { $exists: true, $ne: null }
-      }).populate('mvp').lean();
-
-      const mvpCountMap = new Map<string, { count: number; player: any }>();
-      for (const m of mvpMatches) {
-        const p = m.mvp as any;
-        if (!p?._id) continue;
-        const pIdStr = p._id.toString();
-        const existing = mvpCountMap.get(pIdStr) || { count: 0, player: p };
-        existing.count++;
-        mvpCountMap.set(pIdStr, existing);
-      }
-
-      topMvps = Array.from(mvpCountMap.values())
-        .sort((a, b) => b.count - a.count)
-        .map(entry => {
-          const pDoc = entry.player;
-          const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-          return {
-            _id: pDoc._id,
-            playerId: { _id: pDoc._id, name: pDoc.name, country: pDoc.country, nationalTeamId: pDoc.nationalTeamId, iplTeamId: pDoc.iplTeamId },
-            playerProfileId: pDoc._id,
-            playerName: pDoc.name,
-            team: teamInfo,
-            mvps: entry.count
-          };
-        });
-    } else {
-      const topMvpFilter: any = { mvps: { $gt: 0 } };
-      if (userPlayerIds.length > 0) topMvpFilter.playerId = { $in: userPlayerIds };
-      const topMvpCareerDocs = await CareerStats.find(topMvpFilter)
-        .sort({ mvps: -1, 'batting.runs': -1 })
-        .limit(100)
-        .populate('playerId');
-
-      topMvps = topMvpCareerDocs.map((item: any) => {
-        const pDoc = item.playerId;
+    const topMvps: any[] = Array.from(divisionMvpCountMap.values())
+      .sort((a, b) => b.count - a.count)
+      .map(entry => {
+        const pDoc = entry.player;
         const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-        const playerObj = pDoc ? { _id: pDoc._id, name: pDoc.name, country: pDoc.country, nationalTeamId: pDoc.nationalTeamId, iplTeamId: pDoc.iplTeamId } : { _id: item.playerId || item._id, name: item.playerName || 'Player' };
         return {
-          ...item.toObject ? item.toObject() : item,
-          playerId: playerObj,
-          playerProfileId: playerObj._id,
-          team: teamInfo
+          _id: pDoc._id,
+          playerId: { _id: pDoc._id, name: pDoc.name, country: pDoc.country, nationalTeamId: pDoc.nationalTeamId, iplTeamId: pDoc.iplTeamId },
+          playerProfileId: pDoc._id,
+          playerName: pDoc.name,
+          team: teamInfo,
+          mvps: entry.count
         };
       });
-    }
 
     const fastestInnings = await fetchFastestInnings(matchStatsFilter);
 
@@ -1922,33 +1927,66 @@ export const getCricketRecords = async (req: Request, res: Response): Promise<vo
       });
     }
 
-    // 3.4 Most MVPs (Player of the Match)
-    const mostMvpsCareerDoc = await CareerStats.findOne({
-      ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
-      mvps: { $gt: 0 }
-    })
-      .sort({ mvps: -1, 'batting.runs': -1 })
-      .populate('playerId')
-      .lean();
+    // 3.4 Most MVPs (Player of the Match) — strictly within active division
+    const recordMvpCounts = new Map<string, { count: number; player: any }>();
+    for (const m of allMatches as any[]) {
+      const p = m.mvp;
+      if (!p?._id) continue;
+      if (division === 'international' && p.nationalTeamId && p.nationalTeamId !== 'INT_IND') {
+        continue;
+      }
+      const pIdStr = p._id.toString();
+      const cur = recordMvpCounts.get(pIdStr) || { count: 0, player: p };
+      cur.count++;
+      recordMvpCounts.set(pIdStr, cur);
+    }
 
-    if (mostMvpsCareerDoc) {
-      const pDoc = mostMvpsCareerDoc.playerId;
+    const topRecordMvp = Array.from(recordMvpCounts.values()).sort((a, b) => b.count - a.count)[0];
+    if (topRecordMvp) {
+      const pDoc = topRecordMvp.player;
       const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-      const totalMvps = mostMvpsCareerDoc.mvps || 0;
 
       teamRecords.push({
         id: 'most_mvp_awards',
         title: 'Most Player of the Match Awards',
         category: 'Hall of Fame MVP',
         badge: '⭐ GOLDEN MVP',
-        statValue: `${totalMvps} MVPs Won`,
-        statLabel: 'Match Awards',
-        player: formatPlayerDisplay(pDoc, (mostMvpsCareerDoc as any).playerName),
+        statValue: `${topRecordMvp.count} MVPs Won`,
+        statLabel: division === 'ipl' ? 'IPL Match Awards' : division === 'international' ? 'International Match Awards' : 'Match Awards',
+        player: formatPlayerDisplay(pDoc, pDoc.name),
         team: teamInfo,
         opponent: null,
-        details: `Most decisive match winner in history`,
+        details: division === 'all' ? 'Most decisive match winner in history' : `Most MVPs in ${division.toUpperCase()} matches`,
         date: null
       });
+    } else if (division === 'all') {
+      const mostMvpsCareerDoc = await CareerStats.findOne({
+        ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
+        mvps: { $gt: 0 }
+      })
+        .sort({ mvps: -1, 'batting.runs': -1 })
+        .populate('playerId')
+        .lean();
+
+      if (mostMvpsCareerDoc) {
+        const pDoc = mostMvpsCareerDoc.playerId;
+        const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
+        const totalMvps = mostMvpsCareerDoc.mvps || 0;
+
+        teamRecords.push({
+          id: 'most_mvp_awards',
+          title: 'Most Player of the Match Awards',
+          category: 'Hall of Fame MVP',
+          badge: '⭐ GOLDEN MVP',
+          statValue: `${totalMvps} MVPs Won`,
+          statLabel: 'Match Awards',
+          player: formatPlayerDisplay(pDoc, (mostMvpsCareerDoc as any).playerName),
+          team: teamInfo,
+          opponent: null,
+          details: `Most decisive match winner in history`,
+          date: null
+        });
+      }
     }
 
     // 4. Fielding Records
@@ -2270,11 +2308,13 @@ export const applyNameMappingsToExistingData = async (req: Request, res: Respons
       });
 
       if (existingTarget) {
-        // Reassign match stats from old fake-named player to real player
+        // Reassign match stats & MVP links from old fake-named player to real player
         await PlayerMatchStats.updateMany(
           { playerId: p._id },
           { $set: { playerId: existingTarget._id, playerName: existingTarget.name } }
         );
+        const { Match } = await import('../models/Match');
+        await Match.updateMany({ mvp: p._id }, { $set: { mvp: existingTarget._id } });
         await CareerStats.deleteMany({ playerId: p._id });
         await Player.deleteOne({ _id: p._id });
         await statsService.recalculatePlayerCareer(existingTarget._id as any);

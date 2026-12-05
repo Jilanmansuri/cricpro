@@ -179,10 +179,20 @@ export const resolveMappedPlayerName = (
   if (!rawName || typeof rawName !== 'string') return rawName || '';
   const trimmed = rawName.trim();
   if (!trimmed) return '';
+  if (trimmed.includes('/')) {
+    return trimmed
+      .split('/')
+      .map((part) => resolveMappedPlayerName(part.trim(), lookup))
+      .filter(Boolean)
+      .join(' / ');
+  }
   const suffixMatch = trimmed.match(/^(.*?)(\s*\((?:c|wk|vc|c\s*&\s*wk)\))$/i);
   const baseName = suffixMatch ? suffixMatch[1].trim() : trimmed;
   const key = normalizePlayerKey(baseName);
-  return lookup.get(key) || trimmed;
+  const mapped = lookup.get(key);
+  if (mapped) return mapped;
+  const canonicalMatch = CSK_PLAYING_XI_ORDER.find((n) => n.toLowerCase() === baseName.toLowerCase());
+  return canonicalMatch || trimmed;
 };
 
 export const resolveMappedTeamName = (
@@ -210,24 +220,36 @@ export const replaceMappedNamesInText = (
   lookup: Map<string, string>
 ): string => {
   if (!text || typeof text !== 'string' || lookup.size === 0) return text || '';
-  const sorted = Array.from(lookup.entries())
-    .filter(([sourceKey]) => Boolean(sourceKey))
-    .sort((a, b) => b[0].length - a[0].length);
+
+  const replacementOrPreserveMap = new Map<string, string>();
+  for (const [sourceKey, targetVal] of lookup.entries()) {
+    if (sourceKey) replacementOrPreserveMap.set(sourceKey, targetVal);
+    if (targetVal) {
+      const normalizedTarget = normalizePlayerKey(targetVal);
+      if (normalizedTarget && !replacementOrPreserveMap.has(normalizedTarget)) {
+        replacementOrPreserveMap.set(normalizedTarget, targetVal);
+      }
+    }
+  }
+
+  const sorted = Array.from(replacementOrPreserveMap.keys())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
   if (sorted.length === 0) return text;
 
-  const patternParts = sorted.map(([sourceKey]) => {
-    const tokens = sourceKey.split(' ').map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const patternParts = sorted.map((key) => {
+    const tokens = key.split(' ').map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     return tokens.join('\\.?\\s+');
   });
 
   const combinedRegex = new RegExp(
-    `(?<![A-Za-z0-9])(?:${patternParts.join('|')})(?![A-Za-z0-9])`,
+    `(^|[^A-Za-z0-9])(${patternParts.join('|')})(?![A-Za-z0-9])`,
     'gi'
   );
 
-  return text.replace(combinedRegex, (matched) => {
+  return text.replace(combinedRegex, (_fullMatch, prefix: string, matched: string) => {
     const normalized = normalizePlayerKey(matched);
-    return lookup.get(normalized) || matched;
+    return `${prefix}${replacementOrPreserveMap.get(normalized) || matched}`;
   });
 };
 

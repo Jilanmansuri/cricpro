@@ -605,9 +605,23 @@ export default function ManualMatchEntry() {
 
     for (const field of missingFields) {
       if (field.value.trim()) {
-        updatedInfo[field.key] = field.value.trim();
-        if (field.key === 'teamName') newTeamA = field.value.trim();
-        if (field.key === 'opponentTeam') newTeamB = field.value.trim();
+        const val = field.value.trim();
+        if (field.key === 'teamName') {
+          const mapped = resolveMappedTeamName(val, teamMappingLookup) || CSK_DEFAULT_TEAM_NAME;
+          updatedInfo.teamName = mapped;
+          newTeamA = mapped;
+        } else if (field.key === 'opponentTeam') {
+          const mapped = resolveMappedTeamName(val, teamMappingLookup);
+          updatedInfo.opponentTeam = mapped;
+          newTeamB = mapped;
+        } else if (field.key === 'result') {
+          updatedInfo.result = replaceMappedNamesInText(
+            replaceMappedNamesInText(val, teamMappingLookup),
+            mappingLookup
+          );
+        } else {
+          updatedInfo[field.key] = val;
+        }
       }
     }
 
@@ -617,8 +631,8 @@ export default function ManualMatchEntry() {
     // If team names were manually filled, resolve against Team Master
     if (newTeamA && !teamAMasterId) {
       try {
-        const resA = await api.post('/teams/resolve', { name: newTeamA });
-        if (resA.data.success && resA.data.data?.matched) {
+        const resA = await api.post('/teams/resolve', { teamName: newTeamA });
+        if (resA.data.success && resA.data.data?.team) {
           setTeamAId(resA.data.data.team._id || null);
           setTeamAMasterId(resA.data.data.team.teamId || '');
           setTeamALogo(resA.data.data.team.logoUrl || resA.data.data.team.logo || '');
@@ -627,8 +641,8 @@ export default function ManualMatchEntry() {
     }
     if (newTeamB && !teamBMasterId) {
       try {
-        const resB = await api.post('/teams/resolve', { name: newTeamB });
-        if (resB.data.success && resB.data.data?.matched) {
+        const resB = await api.post('/teams/resolve', { teamName: newTeamB });
+        if (resB.data.success && resB.data.data?.team) {
           setTeamBId(resB.data.data.team._id || null);
           setTeamBMasterId(resB.data.data.team.teamId || '');
           setTeamBLogo(resB.data.data.team.logoUrl || resB.data.data.team.logo || '');

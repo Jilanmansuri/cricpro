@@ -132,7 +132,29 @@ async function runTests() {
   assert.strictEqual(wccTeamPayload.payload.match.result.text, 'Chennai Super Kings won by 15 runs');
   assert.strictEqual(wccTeamPayload.payload.innings[0].battingTeam, 'Chennai Super Kings');
   assert.strictEqual(wccTeamPayload.payload.innings[0].bowlingTeam, 'Mumbai Indians');
-  console.log('✓ Team name auto-mapping (WCC2/Short -> Real IPL Teams) passed.');
+
+  // 4. Idempotency (applying mappings repeatedly must NEVER double "Chennai Super Kings")
+  const pass2 = await service.applyMappingsToPayload(wccTeamPayload.payload);
+  const pass3 = await service.applyMappingsToPayload(pass2.payload);
+  assert.strictEqual(pass3.payload.match.result.text, 'Chennai Super Kings won by 15 runs');
+  assert.strictEqual(pass3.payload.match.teamB, 'Chennai Super Kings');
+
+  // 5. Slash-joined fielders & lowercase CSK canonical names
+  const slashPayload = await service.applyMappingsToPayload({
+    innings: [
+      {
+        batters: [
+          { name: 'dewald brevis', runs: 40, balls: 15, fielder: 'A Hervin / K Aariz', dismissalText: 'run out (K Tariqb / R Javed)' },
+        ],
+        bowlers: [],
+      },
+    ],
+  });
+  assert.strictEqual(slashPayload.payload.innings[0].batters[0].name, 'Dewald Brevis');
+  assert.strictEqual(slashPayload.payload.innings[0].batters[0].fielder, 'Khaleel Ahmed / Noor Ahmad');
+  assert.strictEqual(slashPayload.payload.innings[0].batters[0].dismissalText, 'run out (Akeal Hosein / Urvil Patel)');
+
+  console.log('✓ Team name auto-mapping (WCC2/Short -> Real IPL Teams) + idempotency + slash fielders passed.');
   console.log('ALL NAME MAPPING TESTS PASSED!');
 }
 

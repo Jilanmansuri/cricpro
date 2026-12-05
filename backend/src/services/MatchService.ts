@@ -724,31 +724,38 @@ export class MatchService {
           playerStatsMap.set(key, existing);
         }
 
-        // 3. Fielding
-        for (const [fielderKey, fStats] of Object.entries(fieldingMap)) {
-          const matchedEntry = this.resolveFielderInMap(fielderKey, playerStatsMap);
-          if (matchedEntry) {
-            matchedEntry.fielding.catches += fStats.catches;
-            matchedEntry.fielding.stumpings += fStats.stumpings;
-            matchedEntry.fielding.runOuts += fStats.runOuts;
-          } else {
-            // Check if player exists in database (e.g. Indian player like Ravindra Jadeja who didn't bat/bowl)
-            const dbPlayer = await this.playerMatchingService.findMatchingPlayer(fielderKey, undefined, userId);
-            const playerName = dbPlayer ? dbPlayer.name : fielderKey;
-            const existingKey = playerName.toLowerCase().trim();
+        // 3. Fielding (split joint run-out strings like "A Hervin / K Aariz" so combined garbage players are never created)
+        for (const [rawFielderKey, fStats] of Object.entries(fieldingMap)) {
+          const fielderParts = rawFielderKey
+            .split(/[\/&,]+/)
+            .map((part) => part.trim())
+            .filter((part) => part && part.toLowerCase() !== 'sub' && part.toLowerCase() !== 'substitute');
 
-            if (playerStatsMap.has(existingKey)) {
-              const existing = playerStatsMap.get(existingKey)!;
-              existing.fielding.catches += fStats.catches;
-              existing.fielding.stumpings += fStats.stumpings;
-              existing.fielding.runOuts += fStats.runOuts;
+          for (const fielderKey of (fielderParts.length > 0 ? fielderParts : [])) {
+            const matchedEntry = this.resolveFielderInMap(fielderKey, playerStatsMap);
+            if (matchedEntry) {
+              matchedEntry.fielding.catches += fStats.catches;
+              matchedEntry.fielding.stumpings += fStats.stumpings;
+              matchedEntry.fielding.runOuts += fStats.runOuts;
             } else {
-              playerStatsMap.set(existingKey, {
-                name: playerName,
-                batting: { didNotBat: true, runs: 0, balls: 0, fours: 0, sixes: 0, outStatus: 'DNB' },
-                bowling: { didNotBowl: true, overs: 0, maidens: 0, runsConceded: 0, wickets: 0 },
-                fielding: { catches: fStats.catches, stumpings: fStats.stumpings, runOuts: fStats.runOuts }
-              });
+              // Check if player exists in database (e.g. Indian player like Ravindra Jadeja who didn't bat/bowl)
+              const dbPlayer = await this.playerMatchingService.findMatchingPlayer(fielderKey, undefined, userId);
+              const playerName = dbPlayer ? dbPlayer.name : fielderKey;
+              const existingKey = playerName.toLowerCase().trim();
+
+              if (playerStatsMap.has(existingKey)) {
+                const existing = playerStatsMap.get(existingKey)!;
+                existing.fielding.catches += fStats.catches;
+                existing.fielding.stumpings += fStats.stumpings;
+                existing.fielding.runOuts += fStats.runOuts;
+              } else {
+                playerStatsMap.set(existingKey, {
+                  name: playerName,
+                  batting: { didNotBat: true, runs: 0, balls: 0, fours: 0, sixes: 0, outStatus: 'DNB' },
+                  bowling: { didNotBowl: true, overs: 0, maidens: 0, runsConceded: 0, wickets: 0 },
+                  fielding: { catches: fStats.catches, stumpings: fStats.stumpings, runOuts: fStats.runOuts }
+                });
+              }
             }
           }
         }

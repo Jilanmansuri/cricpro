@@ -4,6 +4,8 @@ import { TeamRepository } from '../repositories/TeamRepository';
 import { TeamMatchingService } from '../services/TeamMatchingService';
 import { Team } from '../models/Team';
 import { Match } from '../models/Match';
+import '../models/Venue';
+import '../models/Tournament';
 import { RatingService } from '../services/RatingService';
 
 const teamRepository = new TeamRepository();
@@ -857,12 +859,14 @@ const buildIplOverviewData = async (userId?: any, tournamentId?: string) => {
     .sort((a, b) => b.totalDismissals - a.totalDismissals)
     .slice(0, 5);
 
-  const mvpCounts = new Map<string, { playerId: string; name: string; count: number }>();
+  const mvpCounts = new Map<string, { playerId: string; name: string; teamShortName: string; count: number }>();
   for (const m of matches as any[]) {
     if (!m.mvp) continue;
     const mvpId = (m.mvp._id || m.mvp).toString();
     const mvpName = m.mvp.fullName || m.mvp.name || 'MVP';
-    const cur = mvpCounts.get(mvpId) || { playerId: mvpId, name: mvpName, count: 0 };
+    const matchedAgg = leaderAgg.get(mvpId);
+    const mvpTeamShort = matchedAgg?.teamShortName || (m.mvp.iplTeamId ? String(m.mvp.iplTeamId).replace('IPL_', '') : 'IPL');
+    const cur = mvpCounts.get(mvpId) || { playerId: mvpId, name: mvpName, teamShortName: mvpTeamShort, count: 0 };
     cur.count++;
     mvpCounts.set(mvpId, cur);
   }

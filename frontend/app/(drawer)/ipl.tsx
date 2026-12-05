@@ -1004,11 +1004,22 @@ export default function IplDrawerScreen() {
                     ⭐ MOST VALUABLE PLAYERS (MVP)
                   </Text>
                   {leaders.mvps.map((m: any, idx: number) => (
-                    <View key={m.playerId || idx} style={[styles.leaderRow, { borderBottomColor: colors.border }]}>
+                    <TouchableOpacity
+                      key={m.playerId || idx}
+                      onPress={() => router.push({ pathname: '/player-career', params: { id: String(m.playerId) } })}
+                      style={[styles.leaderRow, { borderBottomColor: colors.border }]}
+                    >
                       <Text style={{ color: '#F59E0B', fontWeight: '900', width: 26 }}>#{idx + 1}</Text>
-                      <Text style={[styles.leaderName, { color: colors.text }]} numberOfLines={1}>{m.name}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.leaderName, { color: colors.text }]} numberOfLines={1}>
+                          {m.name}
+                        </Text>
+                        {m.teamShortName ? (
+                          <Text style={{ color: colors.textMuted, fontSize: 10 }}>{m.teamShortName}</Text>
+                        ) : null}
+                      </View>
                       <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>{m.count}x MVP</Text>
-                    </View>
+                    </TouchableOpacity>
                   ))}
                 </Card>
               )}

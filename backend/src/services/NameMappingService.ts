@@ -396,12 +396,21 @@ export class NameMappingService {
   }
 
   /**
-   * Resolve a single raw player or team name against the lookup map.
+   * Resolve a single raw player or team name against the lookup map (also splits slash-joined names & normalizes CSK casing).
    */
   public resolveName(rawName: string | null | undefined, lookup: Map<string, string>): string {
     if (!rawName || typeof rawName !== 'string') return rawName || '';
     const trimmed = rawName.trim();
     if (!trimmed) return '';
+
+    // Handle slash-separated combined fielder strings e.g. "A Hervin / K Aariz"
+    if (trimmed.includes('/')) {
+      return trimmed
+        .split('/')
+        .map((part) => this.resolveName(part.trim(), lookup))
+        .filter(Boolean)
+        .join(' / ');
+    }
 
     // Strip optional (c) / (wk) / (vc) suffixes temporarily during lookup while preserving clean name
     const suffixMatch = trimmed.match(/^(.*?)(\s*\((?:c|wk|vc|c\s*&\s*wk)\))$/i);
@@ -412,6 +421,16 @@ export class NameMappingService {
     if (mapped) {
       return mapped;
     }
+
+    // Normalize canonical Title Case if already matching a known CSK player in lowercase/mixed case
+    const cskProfile = getCskPlayerProfile(baseName);
+    if (cskProfile && lookup.get(NameMappingService.normalizeKey(cskProfile.fullName)) === undefined) {
+      // Only upgrade casing if baseName already matches fullName (don't overwrite short form like "S Samson" unless mapped)
+      if (baseName.toLowerCase() === cskProfile.fullName.toLowerCase()) {
+        return cskProfile.fullName;
+      }
+    }
+
     return trimmed;
   }
 
@@ -442,30 +461,42 @@ export class NameMappingService {
 
   /**
    * Replace any mapped names occurring inside dismissal text, results, or milestone strings.
-   * Uses a single-pass combined regex (longest keys first) so replacement text is never re-matched.
+   * Includes canonical target strings sorted longest-first so already-mapped targets (e.g. "Chennai Super Kings")
+   * are preserved intact and never doubled across repeated passes.
    */
   public replaceNamesInText(text: string | null | undefined, lookup: Map<string, string>): string {
     if (!text || typeof text !== 'string' || lookup.size === 0) return text || '';
 
-    const sortedEntries = Array.from(lookup.entries())
-      .filter(([sourceKey]) => Boolean(sourceKey))
-      .sort((a, b) => b[0].length - a[0].length);
+    const replacementOrPreserveMap = new Map<string, string>();
+    for (const [sourceKey, targetVal] of lookup.entries()) {
+      if (sourceKey) replacementOrPreserveMap.set(sourceKey, targetVal);
+      if (targetVal) {
+        const normalizedTarget = NameMappingService.normalizeKey(targetVal);
+        if (normalizedTarget && !replacementOrPreserveMap.has(normalizedTarget)) {
+          replacementOrPreserveMap.set(normalizedTarget, targetVal);
+        }
+      }
+    }
 
-    if (sortedEntries.length === 0) return text;
+    const sortedKeys = Array.from(replacementOrPreserveMap.keys())
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
 
-    const patternParts = sortedEntries.map(([sourceKey]) => {
-      const tokens = sourceKey.split(' ').map((t) => NameMappingService.escapeRegex(t));
+    if (sortedKeys.length === 0) return text;
+
+    const patternParts = sortedKeys.map((key) => {
+      const tokens = key.split(' ').map((t) => NameMappingService.escapeRegex(t));
       return tokens.join('\\.?\\s+');
     });
 
     const combinedRegex = new RegExp(
-      `(?<![A-Za-z0-9])(?:${patternParts.join('|')})(?![A-Za-z0-9])`,
+      `(^|[^A-Za-z0-9])(${patternParts.join('|')})(?![A-Za-z0-9])`,
       'gi'
     );
 
-    return text.replace(combinedRegex, (matched) => {
+    return text.replace(combinedRegex, (_fullMatch, prefix: string, matched: string) => {
       const normalized = NameMappingService.normalizeKey(matched);
-      return lookup.get(normalized) || matched;
+      return `${prefix}${replacementOrPreserveMap.get(normalized) || matched}`;
     });
   }
 
