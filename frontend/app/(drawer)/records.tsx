@@ -1,81 +1,241 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { memo, useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   FlatList,
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../components/Theme';
 import { useDrawerStore } from '../../store/drawerStore';
 import Card from '../../components/Card';
 import Avatar from '../../components/Avatar';
 import TeamLogo from '../../components/TeamLogo';
+import { HamburgerIcon } from '../../components/Icons';
+import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../../components/StateViews';
+import { formatMatchDate } from '../../utils/cricketStats';
+import { RecordItem, RecordsData } from '../../types/cricket';
 import api from '../../services/api';
 import { clientCache } from '../../services/cache';
+
+interface RecordCardProps {
+  item: RecordItem & { seasonTag?: string };
+  colors: any;
+  isDarkMode: boolean;
+  onPressPlayer: (player: RecordItem['player']) => void;
+}
+
+const RecordCardItem = memo<RecordCardProps>(({ item, colors, isDarkMode, onPressPlayer }) => {
+  const isPlayerRecord = !!item.player;
+  const hasPlayerLink = Boolean(item.player && (item.player._id || item.player.id));
+  const displayName = isPlayerRecord ? (item.player?.fullName || item.player?.name) : null;
+  const formattedDate = item.date ? formatMatchDate(item.date, '') : '';
+
+  return (
+    <TouchableOpacity
+      activeOpacity={hasPlayerLink ? 0.7 : 1}
+      onPress={() => hasPlayerLink && onPressPlayer(item.player)}
+      disabled={!hasPlayerLink}
+    >
+      <Card
+        style={[
+          styles.recordCard,
+          {
+            borderColor: isDarkMode ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.45)',
+            backgroundColor: isDarkMode ? '#141824' : '#FFFFFF',
+          },
+        ]}
+      >
+        <View style={styles.recordHeaderRow}>
+          <View style={styles.recordTagContainer}>
+            <Text style={styles.recordBadgeText}>{item.badge || '🏆 RECORD'}</Text>
+          </View>
+          <Text style={[styles.recordDateText, { color: colors.textMuted }]}>
+            {item.seasonTag && formattedDate
+              ? `${item.seasonTag} • ${formattedDate}`
+              : formattedDate
+              ? `📅 ${formattedDate}`
+              : item.seasonTag || '⭐ All-Time Record'}
+          </Text>
+        </View>
+
+        <Text style={[styles.recordTitle, { color: colors.text }]}>{item.title}</Text>
+
+        <View
+          style={[
+            styles.recordStatBox,
+            {
+              backgroundColor: isDarkMode ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.1)',
+              borderColor: 'rgba(245, 158, 11, 0.25)',
+            },
+          ]}
+        >
+          <Text style={styles.recordHeroValue}>{item.statValue}</Text>
+          <Text style={[styles.recordHeroLabel, { color: colors.textMuted }]}>{item.statLabel}</Text>
+        </View>
+
+        <View style={styles.recordHolderRow}>
+          {isPlayerRecord && (
+            <Avatar name={displayName || item.player?.name || 'P'} size={40} style={{ marginRight: 10 }} />
+          )}
+
+          <View style={{ flex: 1 }}>
+            <View style={styles.recordHolderNameRow}>
+              {isPlayerRecord && (
+                <Text style={[styles.recordHolderName, { color: colors.text }]} numberOfLines={1}>
+                  {displayName}
+                </Text>
+              )}
+
+              {item.team ? (
+                <View
+                  style={[
+                    styles.teamBadge,
+                    {
+                      backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.06)',
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <TeamLogo
+                    shortName={item.team.shortName}
+                    teamName={item.team.name}
+                    teamId={item.team.teamId}
+                    playerName={displayName || ''}
+                    logoUrl={item.team.logo}
+                    fallbackEmoji={item.team.flag}
+                    size={16}
+                  />
+                  <Text style={[styles.teamBadgeText, { color: item.team.color || colors.text }]}>
+                    {item.team.shortName || item.team.name}
+                  </Text>
+                </View>
+              ) : null}
+
+              {item.opponent ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>vs</Text>
+                  <View
+                    style={[
+                      styles.teamBadge,
+                      {
+                        backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.06)',
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <TeamLogo
+                      shortName={item.opponent.shortName}
+                      teamName={item.opponent.name}
+                      teamId={item.opponent.teamId}
+                      logoUrl={item.opponent.logo}
+                      fallbackEmoji={item.opponent.flag}
+                      size={16}
+                    />
+                    <Text style={[styles.teamBadgeText, { color: item.opponent.color || colors.text }]}>
+                      {item.opponent.shortName || item.opponent.name}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+
+            {item.details ? (
+              <Text style={[styles.recordDetailsText, { color: colors.textMuted }]} numberOfLines={2}>
+                {item.details}
+              </Text>
+            ) : null}
+          </View>
+
+          {hasPlayerLink && (
+            <Text style={[styles.chevron, { color: colors.textMuted }]}>›</Text>
+          )}
+        </View>
+      </Card>
+    </TouchableOpacity>
+  );
+});
+RecordCardItem.displayName = 'RecordCardItem';
+
+const RECORD_CATEGORIES = [
+  { key: 'all', label: 'All Records' },
+  { key: 'rankings', label: '👑 No. 1 Reign' },
+  { key: 'batting', label: '🏏 Batting' },
+  { key: 'bowling', label: '🎯 Bowling' },
+  { key: 'fielding', label: '🧤 Fielding' },
+  { key: 'team', label: '🏰 Team & Match' },
+] as const;
 
 export default function CricketRecordsScreen() {
   const { colors, isDarkMode } = useTheme();
   const { openDrawer } = useDrawerStore();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const [selectedDivision, setSelectedDivision] = useState<'all' | 'international' | 'ipl'>('all');
   const [recordsCategory, setRecordsCategory] = useState<'all' | 'rankings' | 'batting' | 'bowling' | 'fielding' | 'team'>('all');
-  const [records, setRecords] = useState<{
-    rankings: any[];
-    batting: any[];
-    bowling: any[];
-    fielding: any[];
-    team: any[];
-  }>({
+  const [records, setRecords] = useState<RecordsData>({
     rankings: [],
     batting: [],
     bowling: [],
     fielding: [],
     team: [],
   });
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const fetchRecords = async (division = selectedDivision) => {
+  const requestSeqRef = useRef(0);
+
+  const fetchRecords = useCallback(async (division: 'all' | 'international' | 'ipl', forceFresh = false) => {
+    const seq = ++requestSeqRef.current;
     const rKey = `records_${division}`;
-    const cached = clientCache.get<any>(rKey, true);
+    const cached = forceFresh ? null : clientCache.get<RecordsData>(rKey, true);
     if (cached) {
       setRecords(cached);
-    } else {
+      setIsLoading(false);
+    } else if (!forceFresh) {
       setIsLoading(true);
     }
+    setErrorMsg(null);
 
     try {
       const res = await api.get(`/players/records?division=${division}`);
+      if (seq !== requestSeqRef.current) return;
       if (res?.data?.success) {
         setRecords(res.data.data);
         clientCache.set(rKey, res.data.data);
       }
-    } catch (err) {
-      console.error('Error fetching cricket records:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      if (!cached) {
+        setErrorMsg(err?.response?.data?.message || 'Failed to load cricket records.');
+      }
     } finally {
-      setIsLoading(false);
-      setRefreshing(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      fetchRecords(selectedDivision);
-    }, [selectedDivision])
+      fetchRecords(selectedDivision, false);
+    }, [fetchRecords, selectedDivision])
   );
 
-  const onRefresh = () => {
+  const onRefresh = useCallback(() => {
     setRefreshing(true);
-    fetchRecords(selectedDivision);
-  };
+    fetchRecords(selectedDivision, true);
+  }, [fetchRecords, selectedDivision]);
 
-  const getRecordsData = () => {
+  const recordsData = useMemo(() => {
     if (recordsCategory === 'rankings') return records.rankings || [];
     if (recordsCategory === 'batting') return records.batting || [];
     if (recordsCategory === 'bowling') return records.bowling || [];
@@ -88,169 +248,42 @@ export default function CricketRecordsScreen() {
       ...(records.fielding || []),
       ...(records.team || []),
     ];
-  };
+  }, [records, recordsCategory]);
 
-  const handlePlayerPress = (player: any) => {
+  const handlePlayerPress = useCallback((player: RecordItem['player']) => {
     if (!player) return;
     const targetId = typeof player === 'object' ? (player._id || player.id) : player;
     if (targetId) {
       router.push(`/player-career?id=${targetId}` as any);
     }
-  };
+  }, [router]);
 
-  const renderRecordCard = ({ item }: { item: any }) => {
-    const isPlayerRecord = !!item.player;
-    const hasPlayerLink = Boolean(item.player && (item.player._id || item.player.id));
-    const displayName = isPlayerRecord ? (item.player.fullName || item.player.name) : null;
-    const formattedDate = item.date
-      ? new Date(item.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-      : null;
+  const renderRecordCard = useCallback(({ item }: { item: RecordItem }) => (
+    <RecordCardItem
+      item={item}
+      colors={colors}
+      isDarkMode={isDarkMode}
+      onPressPlayer={handlePlayerPress}
+    />
+  ), [colors, handlePlayerPress, isDarkMode]);
 
-    return (
-      <TouchableOpacity
-        activeOpacity={hasPlayerLink ? 0.7 : 1}
-        onPress={() => hasPlayerLink && handlePlayerPress(item.player)}
-        disabled={!hasPlayerLink}
-      >
-        <Card
-          style={[
-            styles.recordCard,
-            {
-              borderColor: isDarkMode ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.45)',
-              backgroundColor: isDarkMode ? '#141824' : '#FFFFFF',
-            },
-          ]}
-        >
-          {/* Header Badge & Date */}
-          <View style={styles.recordHeaderRow}>
-            <View style={styles.recordTagContainer}>
-              <Text style={styles.recordBadgeText}>{item.badge || '🏆 RECORD'}</Text>
-            </View>
-            <Text style={[styles.recordDateText, { color: colors.textMuted }]}>
-              {item.seasonTag && formattedDate
-                ? `${item.seasonTag} • ${formattedDate}`
-                : formattedDate
-                ? `📅 ${formattedDate}`
-                : item.seasonTag || '⭐ All-Time Record'}
-            </Text>
-          </View>
-
-          {/* Record Title */}
-          <Text style={[styles.recordTitle, { color: colors.text }]}>{item.title}</Text>
-
-          {/* Hero Stat Box */}
-          <View
-            style={[
-              styles.recordStatBox,
-              {
-                backgroundColor: isDarkMode ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.1)',
-                borderColor: 'rgba(245, 158, 11, 0.25)',
-              },
-            ]}
-          >
-            <Text style={styles.recordHeroValue}>{item.statValue}</Text>
-            <Text style={[styles.recordHeroLabel, { color: colors.textMuted }]}>{item.statLabel}</Text>
-          </View>
-
-          {/* Record Holder Row */}
-          <View style={styles.recordHolderRow}>
-            {isPlayerRecord && (
-              <Avatar name={displayName || item.player.name} size={40} style={{ marginRight: 10 }} />
-            )}
-
-            <View style={{ flex: 1 }}>
-              <View style={styles.recordHolderNameRow}>
-                {isPlayerRecord && (
-                  <Text style={[styles.recordHolderName, { color: colors.text }]} numberOfLines={1}>
-                    {displayName}
-                  </Text>
-                )}
-
-                {item.team ? (
-                  <View
-                    style={[
-                      styles.teamBadge,
-                      {
-                        backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.06)',
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <TeamLogo
-                      shortName={item.team.shortName}
-                      teamName={item.team.name}
-                      teamId={item.team.teamId}
-                      playerName={displayName || ''}
-                      logoUrl={item.team.logo}
-                      fallbackEmoji={item.team.flag}
-                      size={16}
-                    />
-                    <Text style={[styles.teamBadgeText, { color: item.team.color || colors.text }]}>
-                      {item.team.shortName || item.team.name}
-                    </Text>
-                  </View>
-                ) : null}
-
-                {item.opponent ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>vs</Text>
-                    <View
-                      style={[
-                        styles.teamBadge,
-                        {
-                          backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.06)',
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <TeamLogo
-                        shortName={item.opponent.shortName}
-                        teamName={item.opponent.name}
-                        teamId={item.opponent.teamId}
-                        logoUrl={item.opponent.logo}
-                        fallbackEmoji={item.opponent.flag}
-                        size={16}
-                      />
-                      <Text style={[styles.teamBadgeText, { color: item.opponent.color || colors.text }]}>
-                        {item.opponent.shortName || item.opponent.name}
-                      </Text>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              {item.details ? (
-                <Text style={[styles.recordDetailsText, { color: colors.textMuted }]} numberOfLines={2}>
-                  {item.details}
-                </Text>
-              ) : null}
-            </View>
-
-            {hasPlayerLink && (
-              <Text style={[styles.chevron, { color: colors.textMuted }]}>›</Text>
-            )}
-          </View>
-        </Card>
-      </TouchableOpacity>
-    );
-  };
-
-  const recordCategories = [
-    { key: 'all', label: 'All Records' },
-    { key: 'rankings', label: '👑 No. 1 Reign' },
-    { key: 'batting', label: '🏏 Batting' },
-    { key: 'bowling', label: '🎯 Bowling' },
-    { key: 'fielding', label: '🧤 Fielding' },
-    { key: 'team', label: '🏰 Team & Match' },
-  ];
+  const keyExtractor = useCallback((item: RecordItem, idx: number) => (item.id ? `${item.id}-${idx}` : String(idx)), []);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Top Header */}
-      <View style={[styles.topHeader, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+      <View
+        style={[
+          styles.topHeader,
+          {
+            backgroundColor: colors.surface,
+            borderBottomColor: colors.border,
+            paddingTop: insets.top + (Platform.OS === 'ios' ? 8 : 12),
+          },
+        ]}
+      >
         <View style={styles.headerTitleRow}>
-          <TouchableOpacity onPress={openDrawer} style={styles.menuBtn}>
-            <Text style={{ fontSize: 22, color: colors.text }}>☰</Text>
+          <TouchableOpacity onPress={openDrawer} style={styles.menuBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <HamburgerIcon color={colors.text} />
           </TouchableOpacity>
           <View style={{ flex: 1, marginLeft: 12 }}>
             <Text style={[styles.title, { color: colors.text }]}>📜 Cricket Records</Text>
@@ -258,13 +291,12 @@ export default function CricketRecordsScreen() {
           </View>
         </View>
 
-        {/* Division Selector Pills */}
         <View style={styles.divisionRow}>
           {[
             { key: 'all', label: 'All Divisions' },
             { key: 'international', label: '🇮🇳 International' },
             { key: 'ipl', label: '🏆 IPL' },
-          ].map(d => (
+          ].map((d) => (
             <TouchableOpacity
               key={d.key}
               style={[
@@ -272,10 +304,7 @@ export default function CricketRecordsScreen() {
                 { backgroundColor: colors.background, borderColor: colors.border },
                 selectedDivision === d.key && { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
               ]}
-              onPress={() => {
-                setSelectedDivision(d.key as any);
-                fetchRecords(d.key as any);
-              }}
+              onPress={() => setSelectedDivision(d.key as 'all' | 'international' | 'ipl')}
             >
               <Text
                 style={[
@@ -290,9 +319,8 @@ export default function CricketRecordsScreen() {
           ))}
         </View>
 
-        {/* Category Pills Scroll */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryScroll}>
-          {recordCategories.map(cat => (
+          {RECORD_CATEGORIES.map((cat) => (
             <TouchableOpacity
               key={cat.key}
               style={[
@@ -300,7 +328,7 @@ export default function CricketRecordsScreen() {
                 { backgroundColor: colors.background, borderColor: colors.border },
                 recordsCategory === cat.key && { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
               ]}
-              onPress={() => setRecordsCategory(cat.key as any)}
+              onPress={() => setRecordsCategory(cat.key)}
             >
               <Text
                 style={[
@@ -316,34 +344,29 @@ export default function CricketRecordsScreen() {
         </ScrollView>
       </View>
 
-      {/* Records List */}
-      <FlatList
-        data={isLoading ? [] : getRecordsData()}
-        keyExtractor={(item: any, idx: number) => (item.id ? `${item.id}-${idx}` : String(idx))}
-        contentContainerStyle={styles.list}
-        renderItem={renderRecordCard}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#F59E0B']} />
-        }
-        ListEmptyComponent={
-          isLoading ? (
-            <View style={styles.loader}>
-              <ActivityIndicator size="large" color="#F59E0B" />
-              <Text style={{ color: colors.textMuted, marginTop: 12, fontSize: 13, fontWeight: '600' }}>
-                Loading all-time cricket records...
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.empty}>
-              <Text style={{ fontSize: 36, marginBottom: 8 }}>🏆</Text>
-              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-                No records found in this category
-              </Text>
-            </View>
-          )
-        }
-      />
+      {isLoading ? (
+        <ListSkeletonGroup count={5} itemHeight={140} />
+      ) : errorMsg && recordsData.length === 0 ? (
+        <ErrorStateView message={errorMsg} onRetry={() => fetchRecords(selectedDivision, true)} />
+      ) : (
+        <FlatList
+          data={recordsData}
+          keyExtractor={keyExtractor}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 30 }]}
+          renderItem={renderRecordCard}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#F59E0B']} tintColor="#F59E0B" />
+          }
+          ListEmptyComponent={
+            <EmptyStateView icon="🏆" title="No records found" subtitle="No records found in this category yet." />
+          }
+        />
+      )}
     </View>
   );
 }
@@ -353,7 +376,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   topHeader: {
-    paddingTop: 54,
     paddingBottom: 10,
     borderBottomWidth: 1,
   },

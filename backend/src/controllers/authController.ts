@@ -138,15 +138,20 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
 };
 
 export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
-  const { email, newPassword, identifier } = req.body;
+  const { email, newPassword, identifier, otp, resetToken } = req.body;
   const target = email || identifier;
 
   try {
     if (newPassword) {
-      await authService.forgotPassword(target, newPassword);
+      const result = await authService.resetPasswordWithOtpOrToken({
+        email: target,
+        newPassword,
+        otp,
+        resetToken,
+      });
       res.json({
         success: true,
-        message: 'Password reset successful. Please login with your new credentials.'
+        message: result.message
       });
     } else {
       // If only email/identifier is passed, send OTP

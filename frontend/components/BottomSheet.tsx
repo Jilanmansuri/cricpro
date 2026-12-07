@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   View,
@@ -20,7 +20,7 @@ const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 export const BottomSheet: React.FC<BottomSheetProps> = ({ visible, onClose, children }) => {
   const { colors } = useTheme();
-  const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
+  const [slideAnim] = useState(() => new Animated.Value(SCREEN_HEIGHT));
 
   useEffect(() => {
     if (visible) {
@@ -36,9 +36,9 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ visible, onClose, chil
         useNativeDriver: true,
       }).start();
     }
-  }, [visible]);
+  }, [slideAnim, visible]);
 
-  const panResponder = useRef(
+  const [panResponder] = useState(() =>
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onPanResponderMove: (_, gestureState) => {
@@ -57,7 +57,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ visible, onClose, chil
         }
       },
     })
-  ).current;
+  );
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>

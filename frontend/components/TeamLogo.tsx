@@ -170,7 +170,6 @@ export const getPlayerCountryAsset = (playerName?: string | null): any => {
 
   if (clean.includes('jamie overton')) return INT_FLAGS.ENG;
   if (clean.includes('noor ahmad')) return INT_FLAGS.AFG;
-  if (clean.includes('akeal hosein')) return INT_FLAGS.WI;
 
   return null;
 };
@@ -250,8 +249,12 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({
     );
   }
 
-  // Fallback to emoji or first letter
-  const emoji = fallbackEmoji || '🏏';
+  // Fallback to emoji (use palm tree for West Indies when SVG flag isn't bundled)
+  const inferredWestIndies =
+    (teamId || '').toUpperCase() === 'INT_WI' ||
+    (playerName || '').toLowerCase().includes('akeal hosein') ||
+    (country || '').toLowerCase().includes('west indies');
+  const emoji = fallbackEmoji || (inferredWestIndies ? '🌴' : '🏏');
   return (
     <View style={[{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }, containerStyle]}>
       <Text style={{ fontSize: Math.max(12, Math.round(size * 0.6)) }}>{emoji}</Text>

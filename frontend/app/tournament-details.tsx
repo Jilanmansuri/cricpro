@@ -1,10 +1,12 @@
-import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Alert } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../components/Theme';
 import Card from '../components/Card';
 import TeamLogo from '../components/TeamLogo';
+import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
+import { formatMatchDate } from '../utils/cricketStats';
 import api from '../services/api';
 
 interface StandingsRow {
@@ -34,6 +36,7 @@ export default function TournamentDetailsScreen() {
   const insets = useSafeAreaInsets();
 
   const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isRecalculating, setIsRecalculating] = useState(false);
   const [tournamentName, setTournamentName] = useState('');
   const [tournamentDates, setTournamentDates] = useState('');
@@ -44,9 +47,17 @@ export default function TournamentDetailsScreen() {
   const [mvps, setMvps] = useState<LeaderRow[]>([]);
 
   const [activeTab, setActiveTab] = useState<'standings' | 'matches' | 'caps'>('standings');
+  const requestSeqRef = useRef(0);
 
   const fetchTournamentData = useCallback(async () => {
-    if (!tournamentId) return;
+    if (!tournamentId) {
+      setIsLoading(false);
+      setErrorMsg('No tournament ID specified.');
+      return;
+    }
+    const seq = ++requestSeqRef.current;
+    setErrorMsg(null);
+    setIsLoading(true);
     try {
       const [tourneyRes, standingsRes, leadersRes, matchesRes] = await Promise.all([
         api.get(`/tournaments/${tournamentId}`).catch(() => api.get('/tournaments')),
@@ -54,6 +65,7 @@ export default function TournamentDetailsScreen() {
         api.get(`/tournaments/${tournamentId}/leaders`),
         api.get(`/tournaments/${tournamentId}/matches`).catch(() => ({ data: { success: false, data: [] } })),
       ]);
+      if (seq !== requestSeqRef.current) return;
 
       if (tourneyRes.data?.success) {
         const matched = Array.isArray(tourneyRes.data.data)
@@ -63,7 +75,7 @@ export default function TournamentDetailsScreen() {
           setTournamentName(matched.name);
           if (matched.startDate && matched.endDate) {
             setTournamentDates(
-              `${new Date(matched.startDate).toLocaleDateString(undefined, { dateStyle: 'medium' })} - ${new Date(matched.endDate).toLocaleDateString(undefined, { dateStyle: 'medium' })}`
+              `${formatMatchDate(matched.startDate, 'TBD', { dateStyle: 'medium' })} - ${formatMatchDate(matched.endDate, 'TBD', { dateStyle: 'medium' })}`
             );
           }
         }
@@ -82,10 +94,13 @@ export default function TournamentDetailsScreen() {
       if (matchesRes.data?.success) {
         setMatches(matchesRes.data.data || []);
       }
-    } catch (err) {
-      console.error('Error fetching tournament data:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      setErrorMsg(err?.response?.data?.message || 'Unable to load tournament details.');
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [tournamentId]);
 
@@ -96,7 +111,7 @@ export default function TournamentDetailsScreen() {
   );
 
   const handleRecalculateStandings = async () => {
-    if (!tournamentId) return;
+    if (!tournamentId || isRecalculating) return;
     setIsRecalculating(true);
     try {
       const res = await api.post(`/tournaments/${tournamentId}/recalculate`);
@@ -114,8 +129,16 @@ export default function TournamentDetailsScreen() {
 
   if (isLoading) {
     return (
-      <View style={[styles.loaderContainer, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
+      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+        <ListSkeletonGroup count={5} itemHeight={86} />
+      </View>
+    );
+  }
+
+  if (errorMsg && !tournamentName) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+        <ErrorStateView message={errorMsg} onRetry={fetchTournamentData} />
       </View>
     );
   }
@@ -234,8 +257,8 @@ export default function TournamentDetailsScreen() {
                       <Text style={[styles.rowCell, { color: colors.text }]}>{item.won}</Text>
                       <Text style={[styles.rowCell, { color: colors.textMuted }]}>{item.lost}</Text>
                       <Text style={[styles.rowCell, { color: colors.textMuted }]}>{item.tied}</Text>
-                      <Text style={[styles.rowCell, { flex: 1.35, color: item.nrr >= 0 ? '#10B981' : '#EF4444', fontWeight: '700' }]}>
-                        {item.nrr >= 0 ? `+${item.nrr.toFixed(3)}` : item.nrr.toFixed(3)}
+                      <Text style={[styles.rowCell, { flex: 1.35, color: Number(item.nrr ?? 0) >= 0 ? '#10B981' : '#EF4444', fontWeight: '700' }]}>
+                        {Number(item.nrr ?? 0) >= 0 ? `+${Number(item.nrr ?? 0).toFixed(3)}` : Number(item.nrr ?? 0).toFixed(3)}
                       </Text>
                       <Text style={[styles.rowCell, { color: colors.primary, fontWeight: '900' }]}>{item.points}</Text>
                     </View>

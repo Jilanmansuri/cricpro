@@ -19,35 +19,31 @@ export const uploadScorecard = async (
     } as any);
   });
 
-  const maxAttempts = 3;
+  // Retry at most once ONLY when network dropped before reaching the server (avoid duplicate Gemini scans on server timeout)
+  const maxAttempts = 2;
   let lastError: any = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       if (attempt > 1) {
-        onStatusUpdate?.(`Server wake-up in progress, retrying (${attempt}/${maxAttempts})...`);
+        onStatusUpdate?.(`Reconnecting to server (${attempt}/${maxAttempts})...`);
       }
 
       const res = await api.post('/matches/upload', formData, {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
-        timeout: 120000, // 2 minutes to allow Render cold start + Gemini Vision AI processing
+        timeout: 120000, // 2 minutes for Render cold start + Gemini Vision AI processing
       });
       return res.data;
     } catch (err: any) {
       lastError = err;
-      const isNetworkOrTimeout =
-        err.code === 'ERR_NETWORK' ||
-        err.code === 'ECONNABORTED' ||
-        err.message === 'Network Error' ||
-        err.message?.toLowerCase().includes('timeout');
+      const isPureNetworkDrop =
+        !err.response && (err.code === 'ERR_NETWORK' || err.message === 'Network Error');
 
-      // If it's a cold start / network issue and we have remaining attempts, wait and retry
-      if (isNetworkOrTimeout && attempt < maxAttempts) {
-        console.warn(`[uploadScorecard] Attempt ${attempt} failed. Retrying in 4 seconds...`, err.message);
-        onStatusUpdate?.(`Cloud server wake ho raha hai... (Attempt ${attempt}/${maxAttempts})`);
-        await new Promise((resolve) => setTimeout(resolve, 4000));
+      if (isPureNetworkDrop && attempt < maxAttempts) {
+        onStatusUpdate?.('Network interrupted, retrying upload once...');
+        await new Promise((resolve) => setTimeout(resolve, 2500));
         continue;
       }
       throw err;

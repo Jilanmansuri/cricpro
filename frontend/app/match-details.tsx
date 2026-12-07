@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../components/Theme';
 import Card from '../components/Card';
 import TeamLogo from '../components/TeamLogo';
+import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
+import { exportBase64Document } from '../utils/fileExport';
+import { clientCache } from '../services/cache';
 import api from '../services/api';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -27,7 +30,6 @@ export default function MatchDetailsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  // All state hooks declared unconditionally at the top (Rules of Hooks compliant)
   const [isLoading, setIsLoading] = useState(true);
   const [matchData, setMatchData] = useState<any | null>(null);
   const [playerStats, setPlayerStats] = useState<any[]>([]);
@@ -40,53 +42,54 @@ export default function MatchDetailsScreen() {
   const [isUpdatingTourney, setIsUpdatingTourney] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  useEffect(() => {
+  const loadMatchDetails = useCallback(async () => {
     if (!matchId) {
       setIsLoading(false);
       setErrorMsg('No match ID specified.');
       return;
     }
 
-    let isMounted = true;
-    const fetchMatchDetails = async () => {
-      try {
-        setIsLoading(true);
-        setErrorMsg(null);
-        const res = await api.get(`/matches/${matchId}`);
-        if (!isMounted) return;
+    try {
+      setIsLoading(true);
+      setErrorMsg(null);
+      const res = await api.get(`/matches/${matchId}`);
 
-        if (res.data?.success && res.data?.data?.match) {
-          setMatchData(res.data.data.match);
-          setPlayerStats(res.data.data.playerStats || []);
-        } else {
-          setErrorMsg(res.data?.message || 'Match details could not be found.');
-        }
-      } catch (err: any) {
-        if (!isMounted) return;
-        console.error('Error fetching match details:', err);
-        setErrorMsg(err.response?.data?.message || err.message || 'Failed to load match details.');
-      } finally {
-        if (isMounted) setIsLoading(false);
+      if (res.data?.success && res.data?.data?.match) {
+        setMatchData(res.data.data.match);
+        setPlayerStats(res.data.data.playerStats || []);
+      } else {
+        setErrorMsg(res.data?.message || 'Match details could not be found.');
       }
-    };
-
-    fetchMatchDetails();
-
-    return () => {
-      isMounted = false;
-    };
+    } catch (err: any) {
+      console.error('Error fetching match details:', err);
+      setErrorMsg(err.response?.data?.message || err.message || 'Failed to load match details.');
+    } finally {
+      setIsLoading(false);
+    }
   }, [matchId]);
 
-  const handleBack = () => {
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        loadMatchDetails();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadMatchDetails]);
+
+  const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
     } else {
       router.replace('/matches' as any);
     }
-  };
+  }, [router]);
 
   const handleExport = async (format: 'csv' | 'html' | 'pdf') => {
-    if (!matchData) return;
+    if (!matchData || isExporting) return;
     setIsExporting(true);
     try {
       const res = await api.get(`/matches/${matchId}/export?format=${format}&base64=true`);
@@ -97,37 +100,13 @@ export default function MatchDetailsScreen() {
 
       if (format === 'pdf') {
         const base64Data = res.data?.base64 || (typeof res.data === 'string' ? res.data : '');
-        if (Platform.OS === 'web') {
-          const byteCharacters = atob(base64Data);
-          const byteNumbers = new Array(byteCharacters.length);
-          for (let i = 0; i < byteCharacters.length; i++) {
-            byteNumbers[i] = byteCharacters.charCodeAt(i);
-          }
-          const byteArray = new Uint8Array(byteNumbers);
-          const blob = new Blob([byteArray], { type: 'application/pdf' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          a.click();
-          URL.revokeObjectURL(url);
-          Alert.alert('Exported', `Scorecard downloaded as ${filename}`);
-        } else {
-          const fileUri = `${FileSystem.documentDirectory}${filename}`;
-          await FileSystem.writeAsStringAsync(fileUri, base64Data, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
-
-          if (await Sharing.isAvailableAsync()) {
-            await Sharing.shareAsync(fileUri, {
-              mimeType: 'application/pdf',
-              dialogTitle: `Export PDF Scorecard`,
-              UTI: 'com.adobe.pdf',
-            });
-          } else {
-            Alert.alert('Export Complete', `Scorecard PDF saved to file.`);
-          }
-        }
+        await exportBase64Document({
+          base64: base64Data,
+          filename,
+          mimeType: 'application/pdf',
+          dialogTitle: 'Export PDF Scorecard',
+          webSuccessMessage: `Scorecard downloaded as ${filename}`,
+        });
       } else {
         const textPayload = typeof res.data === 'string' ? res.data : (res.data?.data || '');
         if (Platform.OS === 'web') {
@@ -176,13 +155,14 @@ export default function MatchDetailsScreen() {
   };
 
   const handleAssignTournament = async (tournamentId: string | null) => {
-    if (!matchId) return;
+    if (!matchId || isUpdatingTourney) return;
     setIsUpdatingTourney(true);
     try {
       const res = await api.patch(`/matches/${matchId}/tournament`, { tournamentId });
       if (res.data?.success && res.data?.data) {
         setMatchData(res.data.data);
         setTourneyModalVisible(false);
+        await clientCache.invalidateStatsCaches();
         Alert.alert(
           'Success',
           tournamentId
@@ -198,10 +178,10 @@ export default function MatchDetailsScreen() {
   };
 
   const handleDeleteMatch = () => {
-    if (!matchId) return;
+    if (!matchId || isDeleting) return;
     Alert.alert(
       'Delete Match',
-      'Kya aap sure hain? Match delete karne par career stats, team stats aur tournament standings recalculate ho jayengi.',
+      'Are you sure you want to delete this match? Career stats, team stats, and tournament standings will recalculate.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -212,6 +192,7 @@ export default function MatchDetailsScreen() {
             try {
               const res = await api.delete(`/matches/${matchId}`);
               if (res.data?.success) {
+                await clientCache.invalidateStatsCaches();
                 Alert.alert('Deleted', 'Match deleted successfully.', [
                   { text: 'OK', onPress: () => router.replace('/matches' as any) },
                 ]);
@@ -237,12 +218,7 @@ export default function MatchDetailsScreen() {
           <Text style={[styles.navHeaderTitle, { color: colors.text }]}>Match Details</Text>
           <View style={{ width: 50 }} />
         </View>
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={{ color: colors.textMuted, marginTop: 12, fontSize: 13, fontWeight: '600' }}>
-            Loading scorecard & match details...
-          </Text>
-        </View>
+        <ListSkeletonGroup count={5} itemHeight={96} />
       </View>
     );
   }
@@ -257,32 +233,11 @@ export default function MatchDetailsScreen() {
           <Text style={[styles.navHeaderTitle, { color: colors.text }]}>Match Details</Text>
           <View style={{ width: 50 }} />
         </View>
-        <View style={styles.centerContainer}>
-          <Text style={{ fontSize: 32, marginBottom: 12 }}>🏏</Text>
-          <Text style={[styles.errorTitle, { color: colors.text }]}>Could Not Load Match</Text>
-          <Text style={{ color: colors.textMuted, textAlign: 'center', marginBottom: 20, paddingHorizontal: 32, fontSize: 13 }}>
-            {errorMsg || 'Match details could not be found.'}
-          </Text>
-          <TouchableOpacity
-            style={[styles.retryBtn, { backgroundColor: colors.primary }]}
-            onPress={() => {
-              setIsLoading(true);
-              setErrorMsg(null);
-              api.get(`/matches/${matchId}`).then(res => {
-                if (res.data?.success && res.data?.data?.match) {
-                  setMatchData(res.data.data.match);
-                  setPlayerStats(res.data.data.playerStats || []);
-                } else {
-                  setErrorMsg(res.data?.message || 'Match details not found.');
-                }
-              }).catch(err => {
-                setErrorMsg(err.response?.data?.message || err.message || 'Failed to load match.');
-              }).finally(() => setIsLoading(false));
-            }}
-          >
-            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14 }}>🔄 Retry</Text>
-          </TouchableOpacity>
-        </View>
+        <ErrorStateView
+          title="Could Not Load Match"
+          message={errorMsg || 'Match details could not be found.'}
+          onRetry={loadMatchDetails}
+        />
       </View>
     );
   }

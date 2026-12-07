@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   StyleSheet,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Platform,
+  Share,
 } from 'react-native';
 import { useTheme } from './Theme';
 import { AppErrorInfo } from '../utils/errorHelper';
@@ -24,6 +25,13 @@ export const ErrorAlertModal: React.FC<ErrorAlertModalProps> = ({
 }) => {
   const { colors, isDarkMode } = useTheme();
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   if (!error) return null;
 
@@ -39,15 +47,16 @@ export const ErrorAlertModal: React.FC<ErrorAlertModalProps> = ({
       .filter(Boolean)
       .join('\n');
 
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(fullText).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      });
-    } else {
-      // In native, we still flag copied feedback for the user
+    const markCopied = () => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    };
+
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(fullText).then(markCopied).catch(() => {});
+    } else {
+      Share.share({ message: fullText, title: error.title }).then(markCopied).catch(() => {});
     }
   };
 

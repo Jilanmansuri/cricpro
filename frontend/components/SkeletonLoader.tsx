@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Animated, StyleSheet, ViewStyle } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Animated, StyleSheet, ViewStyle } from 'react-native';
 import { useTheme } from './Theme';
 
 interface SkeletonProps {
@@ -16,23 +16,27 @@ export const SkeletonLoader: React.FC<SkeletonProps> = ({
   style,
 }) => {
   const { colors } = useTheme();
-  const pulseAnim = useRef(new Animated.Value(0.3)).current;
+  const [pulseAnim] = useState(() => new Animated.Value(0.3));
 
   useEffect(() => {
-    const pulse = Animated.sequence([
-      Animated.timing(pulseAnim, {
-        toValue: 0.8,
-        duration: 800,
-        useNativeDriver: true,
-      }),
-      Animated.timing(pulseAnim, {
-        toValue: 0.3,
-        duration: 800,
-        useNativeDriver: true,
-      }),
-    ]);
-
-    Animated.loop(pulse).start();
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 0.8,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0.3,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
   }, [pulseAnim]);
 
   return (

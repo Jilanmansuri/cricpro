@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../components/Theme';
+import { useDrawerStore } from '../../store/drawerStore';
+import { HamburgerIcon } from '../../components/Icons';
+import { EmptyStateView } from '../../components/StateViews';
 import Card from '../../components/Card';
 import api from '../../services/api';
 import Svg, { Path } from 'react-native-svg';
@@ -22,6 +26,8 @@ const BellIcon = ({ color }: { color: string }) => (
 
 export default function NotificationsScreen() {
   const { colors } = useTheme();
+  const openDrawer = useDrawerStore((state) => state.openDrawer);
+  const insets = useSafeAreaInsets();
 
   // Seed default interactive notifications
   const [notifications, setNotifications] = useState<NotificationItem[]>([
@@ -84,7 +90,7 @@ export default function NotificationsScreen() {
     }
   };
 
-  const renderItem = ({ item }: { item: NotificationItem }) => (
+  const renderItem = useCallback(({ item }: { item: NotificationItem }) => (
     <TouchableOpacity onPress={() => handleMarkAsRead(item.id)}>
       <Card
         style={[
@@ -110,19 +116,24 @@ export default function NotificationsScreen() {
         <Text style={[styles.body, { color: colors.textMuted }]}>{item.body}</Text>
       </Card>
     </TouchableOpacity>
-  );
+  ), [colors.border, colors.primary, colors.surfaceLighter, colors.text, colors.textMuted]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.topHeader, { borderBottomColor: colors.border, paddingTop: insets.top + (Platform.OS === 'ios' ? 8 : 12) }]}>
+        <TouchableOpacity onPress={openDrawer} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Open drawer">
+          <HamburgerIcon color={colors.text} />
+        </TouchableOpacity>
+        <Text style={[styles.topTitle, { color: colors.text }]}>Notifications</Text>
+        <View style={{ width: 22 }} />
+      </View>
       <FlatList
         data={notifications}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
-        contentContainerStyle={styles.listContainer}
+        contentContainerStyle={[styles.listContainer, { paddingBottom: insets.bottom + 24 }]}
         ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Text style={{ color: colors.textMuted }}>No notifications yet.</Text>
-          </View>
+          <EmptyStateView icon="🔔" title="No notifications yet" subtitle="Match alerts and leader updates will appear here." />
         }
       />
     </View>
@@ -132,6 +143,18 @@ export default function NotificationsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  topTitle: {
+    fontSize: 18,
+    fontWeight: '800',
   },
   listContainer: {
     padding: 16,

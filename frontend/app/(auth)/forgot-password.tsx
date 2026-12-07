@@ -78,7 +78,7 @@ export default function ForgotPasswordScreen() {
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Forgot Password?</Text>
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-            No worries! Enter your registered email address or username and we'll send you a 6-digit verification code.
+            No worries! Enter your registered email address or username and we&apos;ll send you a 6-digit verification code.
           </Text>
         </View>
 

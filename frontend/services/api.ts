@@ -71,12 +71,22 @@ export const prewarmBackend = async (): Promise<void> => {
     // Non-blocking background keep-alive ping
   }
 };
+let inMemoryAccessToken: string | null = null;
+let onUnauthorizedHandler: (() => Promise<void> | void) | null = null;
+
+export const setUnauthorizedHandler = (handler: (() => Promise<void> | void) | null): void => {
+  onUnauthorizedHandler = handler;
+};
+
 export const getToken = async (): Promise<string | null> => {
+  if (inMemoryAccessToken) return inMemoryAccessToken;
   try {
     if (Platform.OS === 'web') {
-      return localStorage.getItem('accessToken');
+      inMemoryAccessToken = localStorage.getItem('accessToken');
+      return inMemoryAccessToken;
     }
-    return await SecureStore.getItemAsync('accessToken');
+    inMemoryAccessToken = await SecureStore.getItemAsync('accessToken');
+    return inMemoryAccessToken;
   } catch (err) {
     console.error('Failed to get access token:', err);
     return null;
@@ -84,6 +94,7 @@ export const getToken = async (): Promise<string | null> => {
 };
 
 export const setToken = async (token: string): Promise<void> => {
+  inMemoryAccessToken = token;
   try {
     if (Platform.OS === 'web') {
       localStorage.setItem('accessToken', token);
@@ -96,6 +107,7 @@ export const setToken = async (token: string): Promise<void> => {
 };
 
 export const removeToken = async (): Promise<void> => {
+  inMemoryAccessToken = null;
   try {
     if (Platform.OS === 'web') {
       localStorage.removeItem('accessToken');
@@ -216,10 +228,23 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+    if (!originalRequest) {
+      return Promise.reject(error);
+    }
 
-    const isAuthRoute = originalRequest.url?.includes('/auth/login') || originalRequest.url?.includes('/auth/register');
+    const reqUrl = String(originalRequest.url || '');
+    const isAuthRoute = [
+      '/auth/login',
+      '/auth/register',
+      '/auth/refresh',
+      '/auth/logout',
+      '/auth/send-otp',
+      '/auth/verify-otp',
+      '/auth/reset-password',
+      '/auth/forgot-password',
+    ].some((route) => reqUrl.includes(route));
 
-    // Check if error status is 401, request hasn't been retried, and it's not login/register
+    // Check if error status is 401, request hasn't been retried, and it's not an auth route
     if (error.response?.status === 401 && !originalRequest._retry && !isAuthRoute) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
@@ -240,52 +265,72 @@ api.interceptors.response.use(
       try {
         const refreshTkn = await getRefreshToken();
         if (!refreshTkn) {
-          throw new Error('No refresh token available');
+          const noTokenErr: any = new Error('No refresh token available');
+          noTokenErr.isAuthExpired = true;
+          throw noTokenErr;
         }
 
-        // Call the refresh token endpoint directly (not using the interceptor instance to avoid loops)
-        const refreshResponse = await axios.post(`${API_BASE_URL}/auth/refresh`, {
-          token: refreshTkn,
-        });
+        // Call refresh endpoint directly with a bounded timeout so queues never deadlock
+        const refreshResponse = await axios.post(
+          `${API_BASE_URL}/auth/refresh`,
+          { token: refreshTkn },
+          { timeout: 15000 }
+        );
 
-        if (refreshResponse.data.success) {
+        if (refreshResponse.data?.success && refreshResponse.data?.data?.accessToken) {
           const { accessToken: newAccess, refreshToken: newRefresh } = refreshResponse.data.data;
-          
+
           await setToken(newAccess);
-          await setRefreshToken(newRefresh);
+          if (newRefresh) {
+            await setRefreshToken(newRefresh);
+          }
 
           processQueue(null, newAccess);
           originalRequest.headers.Authorization = `Bearer ${newAccess}`;
           return api(originalRequest);
         } else {
-          throw new Error('Refresh token invalid');
+          const invalidErr: any = new Error('Refresh token invalid');
+          invalidErr.isAuthExpired = true;
+          throw invalidErr;
         }
-      } catch (refreshErr) {
+      } catch (refreshErr: any) {
         processQueue(refreshErr, null);
-        // Clear tokens and force logout
-        await removeToken();
-        await removeRefreshToken();
+        const status = refreshErr?.response?.status;
+        // Only wipe credentials & log out when session is actually invalid/rejected (401/403 or missing token),
+        // NOT on transient network drops or 502/503/504 cloud cold starts.
+        if (refreshErr?.isAuthExpired || status === 401 || status === 403) {
+          await removeToken();
+          await removeRefreshToken();
+          await removeStoredUser();
+          if (onUnauthorizedHandler) {
+            await Promise.resolve(onUnauthorizedHandler()).catch(() => {});
+          }
+        }
         return Promise.reject(refreshErr);
       } finally {
         isRefreshing = false;
       }
     }
 
-    // Smart Auto-Retry on Transient Network Drops, Timeout, or Cloud Server Cold-Start (502, 503, 504, ERR_NETWORK, ECONNABORTED)
+    // Smart Auto-Retry ONLY on idempotent requests (GET/HEAD/OPTIONS or explicit _retryable)
+    // to prevent duplicate POST/PUT/PATCH/DELETE side effects.
+    const method = String(originalRequest.method || 'get').toLowerCase();
+    const isIdempotent = method === 'get' || method === 'head' || method === 'options' || Boolean(originalRequest._retryable);
+
     const isColdStartOrTransient =
       !error.response ||
       error.code === 'ERR_NETWORK' ||
       error.code === 'ECONNABORTED' ||
-      [502, 503, 504].includes(error.response?.status);
+      [429, 502, 503, 504].includes(error.response?.status);
 
     const retryCount = originalRequest._retryCount || 0;
     const MAX_RETRIES = 3;
 
-    if (isColdStartOrTransient && retryCount < MAX_RETRIES) {
+    if (isIdempotent && isColdStartOrTransient && retryCount < MAX_RETRIES) {
       originalRequest._retryCount = retryCount + 1;
       const delay = Math.min(1500 * Math.pow(1.5, retryCount), 5000);
-      console.warn(`[CricPro API] Transient connection / cold-start issue (${error.code || error.response?.status || 'network error'}). Auto-retrying request (${retryCount + 1}/${MAX_RETRIES}) in ${Math.round(delay)}ms...`);
-      
+      console.warn(`[CricPro API] Retrying ${method.toUpperCase()} ${reqUrl} (${retryCount + 1}/${MAX_RETRIES}) in ${Math.round(delay)}ms...`);
+
       await new Promise((res) => setTimeout(res, delay));
       return api(originalRequest);
     }

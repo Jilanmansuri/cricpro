@@ -1,10 +1,9 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  ActivityIndicator,
   TouchableOpacity,
   Platform,
 } from 'react-native';
@@ -14,6 +13,7 @@ import { useTheme } from '../components/Theme';
 import Card from '../components/Card';
 import Avatar from '../components/Avatar';
 import TeamLogo from '../components/TeamLogo';
+import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
 import api from '../services/api';
 
 interface TeamPlayerStat {
@@ -69,28 +69,41 @@ export default function TeamProfileScreen() {
   const insets = useSafeAreaInsets();
 
   const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [team, setTeam] = useState<any | null>(null);
   const [players, setPlayers] = useState<TeamPlayerStat[]>([]);
   const [matches, setMatches] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'batting' | 'bowling' | 'fielding' | 'matches'>('batting');
 
+  const requestSeqRef = useRef(0);
+
   const fetchTeamStats = useCallback(async () => {
-    if (!teamIdParam) return;
+    if (!teamIdParam) {
+      setIsLoading(false);
+      setErrorMsg('No team identifier specified.');
+      return;
+    }
+    const seq = ++requestSeqRef.current;
+    setErrorMsg(null);
+    setIsLoading(true);
     try {
-      setIsLoading(true);
       const url = tourneyParam
         ? `/teams/${teamIdParam}/player-stats?tournamentId=${tourneyParam}`
         : `/teams/${teamIdParam}/player-stats`;
       const res = await api.get(url);
+      if (seq !== requestSeqRef.current) return;
       if (res.data?.success && res.data.data) {
         setTeam(res.data.data.team);
         setPlayers(res.data.data.players || []);
         setMatches(res.data.data.matches || []);
       }
-    } catch (err) {
-      console.error('Error fetching team player stats:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      setErrorMsg(err?.response?.data?.message || 'Unable to load team profile.');
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [teamIdParam, tourneyParam]);
 
@@ -102,8 +115,16 @@ export default function TeamProfileScreen() {
 
   if (isLoading) {
     return (
-      <View style={[styles.loaderContainer, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
+      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+        <ListSkeletonGroup count={5} itemHeight={86} />
+      </View>
+    );
+  }
+
+  if (errorMsg && !team) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+        <ErrorStateView message={errorMsg} onRetry={fetchTeamStats} />
       </View>
     );
   }

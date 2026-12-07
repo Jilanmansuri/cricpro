@@ -56,7 +56,8 @@ export const createPlayer = async (req: Request, res: Response): Promise<void> =
       res.status(400).json({ success: false, message: 'Player name is required' });
       return;
     }
-    const filter: any = { name: { $regex: `^${name}$`, $options: 'i' } };
+    const escapedName = name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const filter: any = { name: { $regex: `^${escapedName}$`, $options: 'i' } };
     if (userId) filter.createdBy = userId;
     const existing = await playerRepository.findOne(filter);
     if (existing) {
@@ -74,6 +75,10 @@ export const createPlayer = async (req: Request, res: Response): Promise<void> =
 export const getPlayerCareer = async (req: Request, res: Response): Promise<void> => {
   try {
     const rawId = req.params.id;
+    if (!Types.ObjectId.isValid(rawId)) {
+      res.status(400).json({ success: false, message: 'Invalid player ID' });
+      return;
+    }
     const userId = (req as any).user?._id;
     const cacheKey = `career_${rawId}_${userId || 'anon'}`;
     const cached = cacheManager.get(cacheKey);
@@ -181,6 +186,10 @@ export const getPlayerCareer = async (req: Request, res: Response): Promise<void
 export const getPlayerHistory = async (req: Request, res: Response): Promise<void> => {
   try {
     const rawId = req.params.id;
+    if (!Types.ObjectId.isValid(rawId)) {
+      res.status(400).json({ success: false, message: 'Invalid player ID' });
+      return;
+    }
     const userId = (req as any).user?._id;
     const cacheKey = `history_${rawId}_${userId || 'anon'}`;
     const cached = cacheManager.get(cacheKey);
@@ -332,12 +341,26 @@ export const getPlayerHistory = async (req: Request, res: Response): Promise<voi
 export const updatePlayer = async (req: Request, res: Response): Promise<void> => {
   try {
     const { name } = req.body;
+    if (!Types.ObjectId.isValid(req.params.id)) {
+      res.status(400).json({ success: false, message: 'Invalid player ID' });
+      return;
+    }
     const playerId = new Types.ObjectId(req.params.id);
-    if (!name) {
+    const userId = (req as any).user?._id;
+    if (!name || !String(name).trim()) {
       res.status(400).json({ success: false, message: 'Player name is required' });
       return;
     }
-    const player = await playerRepository.update(playerId, { name });
+    const existing = await playerRepository.findById(playerId);
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Player not found' });
+      return;
+    }
+    if (userId && (existing as any).createdBy && (existing as any).createdBy.toString() !== userId.toString()) {
+      res.status(403).json({ success: false, message: 'Not authorized to update this player' });
+      return;
+    }
+    const player = await playerRepository.update(playerId, { name: String(name).trim() });
     cacheManager.invalidateAllStats();
     res.json({ success: true, data: player });
   } catch (error: any) {
@@ -347,7 +370,21 @@ export const updatePlayer = async (req: Request, res: Response): Promise<void> =
 
 export const deletePlayer = async (req: Request, res: Response): Promise<void> => {
   try {
+    if (!Types.ObjectId.isValid(req.params.id)) {
+      res.status(400).json({ success: false, message: 'Invalid player ID' });
+      return;
+    }
     const playerId = new Types.ObjectId(req.params.id);
+    const userId = (req as any).user?._id;
+    const existing = await playerRepository.findById(playerId);
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Player not found' });
+      return;
+    }
+    if (userId && (existing as any).createdBy && (existing as any).createdBy.toString() !== userId.toString()) {
+      res.status(403).json({ success: false, message: 'Not authorized to delete this player' });
+      return;
+    }
     await playerRepository.delete(playerId);
     cacheManager.invalidateAllStats();
     res.json({ success: true, message: 'Player deleted successfully' });

@@ -49,7 +49,7 @@ export default function ProfileSetupScreen() {
         <View style={styles.headerContainer}>
           <Text style={[styles.title, { color: colors.text }]}>Profile Setup</Text>
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-            Welcome, {user?.username || 'Player'}! Let's finish setting up your profile.
+            Welcome, {user?.username || 'Player'}! Let&apos;s finish setting up your profile.
           </Text>
         </View>
 

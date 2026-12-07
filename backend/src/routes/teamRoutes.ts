@@ -28,8 +28,8 @@ router.get('/ipl/export', optionalProtect, exportIplReport);
 router.get('/head-to-head', getTeamHeadToHead);
 router.get('/head-to-head/:id', getTeamHeadToHead);
 
-router.post('/sync-stats', triggerAutoUpdate);
-router.get('/sync-status', getAutoUpdateStatus);
+router.post('/sync-stats', protect, triggerAutoUpdate);
+router.get('/sync-status', protect, getAutoUpdateStatus);
 
 router.post('/', protect, createTeamValidator, validateFields, createTeam);
 router.get('/', optionalProtect, getTeams);

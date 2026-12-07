@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Switch, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Switch, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../components/Theme';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useAuthStore } from '../../store/authStore';
-import { useRouter } from 'expo-router';
+import { useDrawerStore } from '../../store/drawerStore';
+import { HamburgerIcon } from '../../components/Icons';
 import Card from '../../components/Card';
 import Avatar from '../../components/Avatar';
 import { NameMappingModal } from '../../components/NameMappingModal';
@@ -12,16 +14,24 @@ export default function SettingsScreen() {
   const { colors, isDarkMode, setTheme, toggleTheme } = useTheme();
   const { notificationsEnabled, toggleNotifications } = useSettingsStore();
   const { user, logout } = useAuthStore();
-  const router = useRouter();
+  const openDrawer = useDrawerStore((state) => state.openDrawer);
+  const insets = useSafeAreaInsets();
   const [mappingModalVisible, setMappingModalVisible] = useState(false);
 
   const handleLogout = async () => {
     await logout();
-    router.replace('/(auth)/login');
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.header, { borderBottomColor: colors.border, paddingTop: insets.top + (Platform.OS === 'ios' ? 8 : 12) }]}>
+        <TouchableOpacity onPress={openDrawer} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Open drawer">
+          <HamburgerIcon color={colors.text} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: colors.text }]}>Settings</Text>
+        <View style={{ width: 22 }} />
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 32 }}>
       {/* Profile Section */}
       <Card style={styles.profileCard}>
         <Avatar name={user?.username || 'Player'} size={60} style={styles.avatar} />
@@ -146,6 +156,7 @@ export default function SettingsScreen() {
         visible={mappingModalVisible}
         onClose={() => setMappingModalVisible(false)}
       />
+      </ScrollView>
     </View>
   );
 }
@@ -153,7 +164,18 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    padding: 16,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '800',
   },
   profileCard: {
     flexDirection: 'row',

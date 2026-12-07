@@ -19,6 +19,7 @@ import {
   deleteNameMapping,
   applyMappingsToExistingPlayers,
 } from '../services/nameMappingService';
+import { clientCache } from '../services/cache';
 
 interface NameMappingModalProps {
   visible: boolean;
@@ -54,10 +55,21 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
   };
 
   useEffect(() => {
-    if (visible) {
-      loadMappings();
-    }
-  }, [visible]);
+    if (!visible) return;
+    let active = true;
+    fetchNameMappings()
+      .then((data) => {
+        if (!active) return;
+        setMappings(data);
+        onMappingsUpdated?.(data);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [visible, onMappingsUpdated]);
 
   const filteredMappings = useMemo(
     () =>
@@ -73,6 +85,7 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
   };
 
   const handleAddMapping = async () => {
+    if (saving) return;
     if (!sourceName.trim() || !targetName.trim()) {
       Alert.alert(
         'Required',
@@ -135,9 +148,11 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
   };
 
   const handleApplyExisting = async () => {
+    if (applyingExisting) return;
     setApplyingExisting(true);
     try {
       const res = await applyMappingsToExistingPlayers();
+      await clientCache.invalidateStatsCaches();
       Alert.alert(
         'Updated Existing Records',
         res?.message || 'Purane saved players & stats par mapping apply ho gayi!'
@@ -160,7 +175,7 @@ export const NameMappingModal: React.FC<NameMappingModalProps> = ({
                 Scorecard ka Left name aane par automatic Right (Real) name set hoga
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Close auto-mapping modal">
               <Text style={{ color: colors.textMuted, fontSize: 18, fontWeight: '800' }}>✕</Text>
             </TouchableOpacity>
           </View>

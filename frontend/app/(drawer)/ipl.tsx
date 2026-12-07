@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -14,20 +14,14 @@ import {
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as FileSystem from 'expo-file-system/legacy';
-import * as Sharing from 'expo-sharing';
-import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '../../components/Theme';
 import { useDrawerStore } from '../../store/drawerStore';
 import Card from '../../components/Card';
 import TeamLogo from '../../components/TeamLogo';
+import { HamburgerIcon } from '../../components/Icons';
+import { ErrorStateView, ListSkeletonGroup } from '../../components/StateViews';
+import { exportBase64Document } from '../../utils/fileExport';
 import api from '../../services/api';
-
-const HamburgerIcon = ({ color }: { color: string }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill={color} />
-  </Svg>
-);
 
 type IplTab = 'teams' | 'points' | 'playoffs' | 'matches' | 'leaders' | 'h2h';
 type PlayoffSlot = 'qualifier1' | 'eliminator' | 'qualifier2' | 'final';
@@ -40,6 +34,7 @@ export default function IplDrawerScreen() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [activeTab, setActiveTab] = useState<IplTab>('teams');
 
@@ -60,26 +55,29 @@ export default function IplDrawerScreen() {
   const [tournaments, setTournaments] = useState<any[]>([]);
   const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(null);
 
-  // NRR Calculator states
   const [calcTeamId, setCalcTeamId] = useState<string>('IPL_CSK');
   const [calcTargetRank, setCalcTargetRank] = useState<4 | 2 | 1>(4);
   const [calcMyRuns, setCalcMyRuns] = useState<string>('190');
   const [calcOppRuns, setCalcOppRuns] = useState<string>('170');
   const [calcOvers, setCalcOvers] = useState<string>('20');
 
-  // Playoff stage link modal
   const [stageModalSlot, setStageModalSlot] = useState<PlayoffSlot | null>(null);
   const [isLinkingStage, setIsLinkingStage] = useState(false);
 
+  const requestSeqRef = useRef(0);
+
   const fetchIplData = useCallback(
     async (tourneyId: string | null = selectedTournamentId, isRefresh = false) => {
+      const seq = ++requestSeqRef.current;
+      if (!isRefresh) setIsLoading(true);
+      setErrorMsg(null);
       try {
-        if (!isRefresh) setIsLoading(true);
         const query = tourneyId ? `/teams/ipl/overview?tournamentId=${tourneyId}` : '/teams/ipl/overview';
         const [overviewRes, tourneyRes] = await Promise.all([
           api.get(query),
           api.get('/tournaments').catch(() => ({ data: { success: false, data: [] } })),
         ]);
+        if (seq !== requestSeqRef.current) return;
 
         if (overviewRes.data?.success && overviewRes.data.data) {
           const d = overviewRes.data.data;
@@ -94,11 +92,14 @@ export default function IplDrawerScreen() {
         if (tourneyRes.data?.success && Array.isArray(tourneyRes.data.data)) {
           setTournaments(tourneyRes.data.data);
         }
-      } catch (err) {
-        console.error('Error loading IPL hub:', err);
+      } catch (err: any) {
+        if (seq !== requestSeqRef.current) return;
+        setErrorMsg(err?.response?.data?.message || 'Unable to load IPL Hub data.');
       } finally {
-        setIsLoading(false);
-        setRefreshing(false);
+        if (seq === requestSeqRef.current) {
+          setIsLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [selectedTournamentId]
@@ -125,6 +126,7 @@ export default function IplDrawerScreen() {
   };
 
   const handleExportSeasonPdf = async () => {
+    if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
       const url = selectedTournamentId
@@ -132,41 +134,15 @@ export default function IplDrawerScreen() {
         : '/teams/ipl/export?format=pdf&base64=true';
       const res = await api.get(url);
       const base64Data = res.data?.base64;
-      const filename = res.data?.filename || `cricpro_ipl_season_report.pdf`;
+      const filename = res.data?.filename || 'cricpro_ipl_season_report.pdf';
 
-      if (!base64Data) {
-        throw new Error('Server did not return PDF data.');
-      }
-
-      if (Platform.OS === 'web') {
-        const byteCharacters = atob(base64Data);
-        const byteNumbers = new Array(byteCharacters.length);
-        for (let i = 0; i < byteCharacters.length; i++) {
-          byteNumbers[i] = byteCharacters.charCodeAt(i);
-        }
-        const blob = new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(blobUrl);
-        Alert.alert('Exported', `IPL Season Report downloaded as ${filename}`);
-      } else {
-        const fileUri = `${FileSystem.documentDirectory}${filename}`;
-        await FileSystem.writeAsStringAsync(fileUri, base64Data, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
-        if (await Sharing.isAvailableAsync()) {
-          await Sharing.shareAsync(fileUri, {
-            mimeType: 'application/pdf',
-            dialogTitle: 'Share IPL Season Report PDF',
-            UTI: 'com.adobe.pdf',
-          });
-        } else {
-          Alert.alert('Saved', `PDF saved to ${filename}`);
-        }
-      }
+      await exportBase64Document({
+        base64: base64Data,
+        filename,
+        mimeType: 'application/pdf',
+        dialogTitle: 'Share IPL Season Report PDF',
+        webSuccessMessage: `IPL Season Report downloaded as ${filename}`,
+      });
     } catch (err: any) {
       Alert.alert('Export Error', err.response?.data?.message || err.message || 'Could not export IPL PDF');
     } finally {
@@ -383,10 +359,7 @@ export default function IplDrawerScreen() {
             contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
           >
             <TouchableOpacity
-              onPress={() => {
-                setSelectedTournamentId(null);
-                fetchIplData(null);
-              }}
+              onPress={() => setSelectedTournamentId(null)}
               style={[
                 styles.filterPill,
                 { borderColor: colors.border, backgroundColor: colors.surface },
@@ -408,10 +381,7 @@ export default function IplDrawerScreen() {
               return (
                 <TouchableOpacity
                   key={t._id}
-                  onPress={() => {
-                    setSelectedTournamentId(t._id);
-                    fetchIplData(t._id);
-                  }}
+                  onPress={() => setSelectedTournamentId(t._id)}
                   style={[
                     styles.filterPill,
                     { borderColor: colors.border, backgroundColor: colors.surface },
@@ -429,9 +399,9 @@ export default function IplDrawerScreen() {
       )}
 
       {isLoading ? (
-        <View style={styles.loader}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+        <ListSkeletonGroup count={6} itemHeight={82} />
+      ) : errorMsg && iplTeams.length === 0 ? (
+        <ErrorStateView message={errorMsg} onRetry={() => fetchIplData(selectedTournamentId, false)} />
       ) : (
         <ScrollView
           contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 28 }]}
@@ -663,12 +633,12 @@ export default function IplDrawerScreen() {
                             styles.rCell,
                             {
                               flex: 1.4,
-                              color: row.nrr >= 0 ? '#10B981' : '#EF4444',
+                              color: Number(row.nrr ?? 0) >= 0 ? '#10B981' : '#EF4444',
                               fontWeight: '700',
                             },
                           ]}
                         >
-                          {row.nrr >= 0 ? `+${row.nrr.toFixed(3)}` : row.nrr.toFixed(3)}
+                          {Number(row.nrr ?? 0) >= 0 ? `+${Number(row.nrr ?? 0).toFixed(3)}` : Number(row.nrr ?? 0).toFixed(3)}
                         </Text>
                         <Text style={[styles.rCell, { color: colors.primary, fontWeight: '900' }]}>
                           {row.points}
@@ -774,16 +744,16 @@ export default function IplDrawerScreen() {
                   <View style={{ padding: 10, borderRadius: 10, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
                       <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-                        Current NRR: <Text style={{ color: colors.text, fontWeight: '800' }}>{nrrProjection.myRow.nrr >= 0 ? `+${nrrProjection.myRow.nrr.toFixed(3)}` : nrrProjection.myRow.nrr.toFixed(3)}</Text>
+                        Current NRR: <Text style={{ color: colors.text, fontWeight: '800' }}>{Number(nrrProjection.myRow.nrr ?? 0) >= 0 ? `+${Number(nrrProjection.myRow.nrr ?? 0).toFixed(3)}` : Number(nrrProjection.myRow.nrr ?? 0).toFixed(3)}</Text>
                       </Text>
                       <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '900' }}>
-                        New NRR: {nrrProjection.projectedNrr >= 0 ? `+${nrrProjection.projectedNrr.toFixed(3)}` : nrrProjection.projectedNrr.toFixed(3)}
+                        New NRR: {Number(nrrProjection.projectedNrr ?? 0) >= 0 ? `+${Number(nrrProjection.projectedNrr ?? 0).toFixed(3)}` : Number(nrrProjection.projectedNrr ?? 0).toFixed(3)}
                       </Text>
                     </View>
 
                     {nrrProjection.targetRow && nrrProjection.targetRow.team?._id !== nrrProjection.myRow.team?._id ? (
                       <Text style={{ color: colors.text, fontSize: 12, lineHeight: 18 }}>
-                        🎯 Target #{calcTargetRank} ({nrrProjection.targetRow.team?.shortName}, NRR {nrrProjection.targetRow.nrr >= 0 ? `+${nrrProjection.targetRow.nrr.toFixed(3)}` : nrrProjection.targetRow.nrr.toFixed(3)}) ko cross karne ke liye:{' '}
+                        🎯 Target #{calcTargetRank} ({nrrProjection.targetRow.team?.shortName}, NRR {Number(nrrProjection.targetRow.nrr ?? 0) >= 0 ? `+${Number(nrrProjection.targetRow.nrr ?? 0).toFixed(3)}` : Number(nrrProjection.targetRow.nrr ?? 0).toFixed(3)}) ko cross karne ke liye:{' '}
                         {nrrProjection.requiredMarginRuns
                           ? `kam se kam ${nrrProjection.requiredMarginRuns} runs se jeetein`
                           : 'badi jeet chahiye'}
@@ -987,13 +957,19 @@ export default function IplDrawerScreen() {
                     💥 MOST SIXES (MAXIMUMS)
                   </Text>
                   {leaders.mostSixes.map((b: any, idx: number) => (
-                    <View key={b.playerId || idx} style={[styles.leaderRow, { borderBottomColor: colors.border }]}>
+                    <TouchableOpacity
+                      key={b.playerId || idx}
+                      disabled={!b.playerId}
+                      activeOpacity={b.playerId ? 0.7 : 1}
+                      onPress={() => b.playerId && router.push({ pathname: '/player-career', params: { id: String(b.playerId) } })}
+                      style={[styles.leaderRow, { borderBottomColor: colors.border }]}
+                    >
                       <Text style={{ color: '#0EA5E9', fontWeight: '900', width: 26 }}>#{idx + 1}</Text>
                       <Text style={[styles.leaderName, { color: colors.text }]} numberOfLines={1}>
                         {b.name} ({b.teamShortName})
                       </Text>
                       <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>{b.sixes} Sixes</Text>
-                    </View>
+                    </TouchableOpacity>
                   ))}
                 </Card>
               )}

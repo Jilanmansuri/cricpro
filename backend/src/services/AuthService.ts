@@ -28,18 +28,19 @@ export class AuthService {
   }
 
   public async register(payload: any): Promise<{ user: IUser; accessToken: string; refreshToken: string }> {
-    const { username, email, password, role } = payload;
+    const { username, email, password } = payload;
 
     const userExists = await this.userRepository.findByUsernameOrEmail(username, email);
     if (userExists) {
       throw new Error('Username or email already registered');
     }
 
+    // Enforce default 'player' role on public registration to prevent privilege escalation
     const user = await this.userRepository.create({
       username,
       email,
       password,
-      role: role || 'player',
+      role: 'player',
       status: 'active'
     });
 
@@ -94,6 +95,9 @@ export class AuthService {
       const user = await this.userRepository.findById(decoded.id);
       if (!user) {
         throw new Error('Token owner user not found');
+      }
+      if (user.status === 'inactive') {
+        throw new Error('User account is inactive');
       }
 
       // Read selected refreshToken from db
@@ -256,6 +260,7 @@ export class AuthService {
     await user.save();
 
     await this.userRepository.clearResetOtp(user._id.toString());
+    await this.userRepository.updateRefreshToken(user._id.toString(), null);
 
     return {
       message: 'Password has been reset successfully. You can now log in with your new credentials.'

@@ -9,7 +9,9 @@ import api, {
   setStoredUser,
   getStoredUser,
   removeStoredUser,
+  setUnauthorizedHandler,
 } from '../services/api';
+import { clientCache } from '../services/cache';
 
 interface UserProfile {
   _id: string;
@@ -68,6 +70,7 @@ export const useAuthStore = create<AuthState>((set) => ({
             await removeToken();
             await removeRefreshToken();
             await removeStoredUser();
+            await clientCache.clear();
             set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false });
           }
         });
@@ -168,6 +171,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       await removeToken();
       await removeRefreshToken();
       await removeStoredUser();
+      await clientCache.clear();
       set({
         user: null,
         accessToken: null,
@@ -178,3 +182,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 }));
+
+// Keep Zustand session synchronized whenever Axios refresh fails due to expired/invalid tokens
+setUnauthorizedHandler(async () => {
+  await clientCache.clear();
+  useAuthStore.setState({
+    user: null,
+    accessToken: null,
+    refreshToken: null,
+    isAuthenticated: false,
+    isLoading: false,
+  });
+});

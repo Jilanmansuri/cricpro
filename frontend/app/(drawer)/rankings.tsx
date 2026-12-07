@@ -1,15 +1,16 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
-  ActivityIndicator,
   TouchableOpacity,
   ScrollView,
   Platform,
   Modal,
   TextInput,
+  RefreshControl,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,37 +18,11 @@ import { useTheme } from '../../components/Theme';
 import { useDrawerStore } from '../../store/drawerStore';
 import Card from '../../components/Card';
 import Avatar from '../../components/Avatar';
+import { HamburgerIcon } from '../../components/Icons';
+import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../../components/StateViews';
+import { getDisplayPlayerName } from '../../services/nameMappingService';
+import { extractPlayerRouteId } from '../../utils/cricketStats';
 import api from '../../services/api';
-import Svg, { Path } from 'react-native-svg';
-
-const HamburgerIcon = ({ color }: { color: string }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill={color} />
-  </Svg>
-);
-
-const KNOWN_FULL_NAMES: Record<string, string> = {
-  'a sharma': 'Abhishek Sharma',
-  's samson': 'Sanju Samson',
-  's gill': 'Shubman Gill',
-  's yadav': 'Suryakumar Yadav',
-  'r gaikwad': 'Ruturaj Gaikwad',
-  'h pandya': 'Hardik Pandya',
-  'a patel': 'Axar Patel',
-  'arshdeep': 'Arshdeep Singh',
-  'j bumrah': 'Jasprit Bumrah',
-  'm siraj': 'Mohammed Siraj',
-  'y kuldeep': 'Kuldeep Yadav',
-  'k yadav': 'Kuldeep Yadav',
-  's dube': 'Shivam Dube',
-  'r sharma': 'Rohit Sharma',
-  'v kohli': 'Virat Kohli',
-  't varma': 'Tilak Varma',
-  'm shami': 'Mohammed Shami',
-  'r jadeja': 'Ravindra Jadeja',
-  'kl rahul': 'KL Rahul',
-  's iyer': 'Shreyas Iyer',
-};
 
 export default function RankingsDrawerScreen() {
   const { colors, isDarkMode } = useTheme();
@@ -56,13 +31,14 @@ export default function RankingsDrawerScreen() {
   const openDrawer = useDrawerStore((state) => state.openDrawer);
 
   const [isLoading, setIsLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [format, setFormat] = useState<'T20' | 'ODI' | 'Test'>('T20');
   const [category, setCategory] = useState<'batters' | 'bowlers' | 'all-rounders'>('batters');
   const [scope, setScope] = useState<'career' | 'tournament'>('career');
   const [tournaments, setTournaments] = useState<any[]>([]);
   const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(null);
 
-  // Time-based filtering state
   const [timeFilter, setTimeFilter] = useState<'all' | 'recent' | 'year' | '30days' | 'custom'>('all');
   const [selectedAsOfDate, setSelectedAsOfDate] = useState<string | null>(null);
   const [isDatePickerVisible, setIsDatePickerVisible] = useState(false);
@@ -84,14 +60,19 @@ export default function RankingsDrawerScreen() {
     topAllRounders: [],
   });
 
-  const fetchRankings = async (
-    fmt = format,
-    scp = scope,
-    tFilter = timeFilter,
-    asOf = selectedAsOfDate,
-    tId = selectedTournamentId
+  const requestSeqRef = useRef(0);
+
+  const fetchRankings = useCallback(async (
+    fmt: string,
+    scp: string,
+    tFilter: string,
+    asOf: string | null,
+    tId: string | null,
+    isRefresh = false
   ) => {
-    setIsLoading(true);
+    const seq = ++requestSeqRef.current;
+    if (!isRefresh) setIsLoading(true);
+    setErrorMsg(null);
     try {
       let queryParams = `/players/rankings?format=${fmt}&scope=${scp}&limit=10`;
       if (scp === 'tournament' && tId) {
@@ -109,66 +90,75 @@ export default function RankingsDrawerScreen() {
         d.setDate(d.getDate() - 30);
         queryParams += `&window=all&startDate=${d.toISOString().split('T')[0]}`;
       } else if (tFilter === 'custom' && asOf) {
-        queryParams += `&window=all&asOfDate=${asOf}`;
+        queryParams += `&window=all&asOfDate=${encodeURIComponent(asOf)}`;
       } else {
         queryParams += `&window=all`;
       }
 
       const res = await api.get(queryParams);
+      if (seq !== requestSeqRef.current) return;
       if (res?.data?.success) {
         setRankings(res.data.data);
       }
-    } catch (err) {
-      console.error('Error fetching rankings in drawer:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      setErrorMsg(err?.response?.data?.message || 'Unable to load ICC rankings.');
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      api.get('/tournaments').then((res) => {
-        if (res.data?.success && Array.isArray(res.data.data)) {
-          setTournaments(res.data.data);
-        }
-      }).catch(() => {});
-      fetchRankings(format, scope, timeFilter, selectedAsOfDate, selectedTournamentId);
-    }, [format, scope, timeFilter, selectedAsOfDate, selectedTournamentId])
+      let active = true;
+      api.get('/tournaments')
+        .then((res) => {
+          if (active && res.data?.success && Array.isArray(res.data.data)) {
+            setTournaments(res.data.data);
+          }
+        })
+        .catch(() => {});
+      fetchRankings(format, scope, timeFilter, selectedAsOfDate, selectedTournamentId, false);
+      return () => {
+        active = false;
+      };
+    }, [fetchRankings, format, scope, selectedAsOfDate, selectedTournamentId, timeFilter])
   );
 
-  const getCurrentList = () => {
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchRankings(format, scope, timeFilter, selectedAsOfDate, selectedTournamentId, true);
+  }, [fetchRankings, format, scope, selectedAsOfDate, selectedTournamentId, timeFilter]);
+
+  const currentData = useMemo(() => {
     if (category === 'batters') return rankings.topBatters || [];
     if (category === 'bowlers') return rankings.topBowlers || [];
-    return (rankings.topAllRounders || []).filter((p: any) => !/bumrah|siraj/i.test(p.playerName || ''));
-  };
+    return rankings.topAllRounders || [];
+  }, [category, rankings]);
 
-  const handlePlayerPress = (item: any) => {
-    const pId =
-      item?.playerProfileId ||
-      item?.playerId?._id ||
-      item?._id ||
-      item?.id ||
-      (typeof item?.playerId === 'string' ? item.playerId : null) ||
-      (item?.playerId && typeof item.playerId === 'object' && item.playerId.toString && item.playerId.toString() !== '[object Object]' ? item.playerId.toString() : null);
+  const handlePlayerPress = useCallback((item: any) => {
+    const pId = extractPlayerRouteId(item);
     if (pId) {
-      router.push({ pathname: '/player-career', params: { id: pId.toString() } });
+      router.push({ pathname: '/player-career', params: { id: pId } });
     }
-  };
+  }, [router]);
 
-  const handleApplyCustomDate = (dateStr: string) => {
-    if (!dateStr || dateStr.trim() === '') return;
+  const handleApplyCustomDate = useCallback((dateStr: string) => {
     const cleanDate = dateStr.trim();
+    if (!cleanDate) return;
     setSelectedAsOfDate(cleanDate);
     setTimeFilter('custom');
     setIsDatePickerVisible(false);
-    fetchRankings(format, scope, 'custom', cleanDate);
-  };
+  }, []);
 
-  const handleResetToAllTime = () => {
+  const handleResetToAllTime = useCallback(() => {
     setTimeFilter('all');
     setSelectedAsOfDate(null);
-    fetchRankings(format, scope, 'all', null);
-  };
+    setIsDatePickerVisible(false);
+  }, []);
 
   const renderRankingItem = ({ item, index }: any) => {
     const isGold = index === 0;
@@ -178,8 +168,7 @@ export default function RankingsDrawerScreen() {
     const rankBadgeColor = isGold ? '#F59E0B' : isSilver ? '#94A3B8' : isBronze ? '#D97706' : colors.primary;
     const rankLabel = isGold ? '👑 #1' : isSilver ? '🥈 #2' : isBronze ? '🥉 #3' : `#${index + 1}`;
 
-    const displayName =
-      KNOWN_FULL_NAMES[(item.playerName || '').toLowerCase()] || item.playerName || 'Player';
+    const displayName = getDisplayPlayerName({ name: item.playerName });
 
     const trend = item.trend;
 
@@ -329,11 +318,13 @@ export default function RankingsDrawerScreen() {
     );
   };
 
-  const currentData = getCurrentList();
+  const keyExtractor = useCallback((item: any, index: number) => {
+    const id = typeof item.playerId === 'object' ? item.playerId?._id : item.playerId;
+    return id ? `${id}-${category}` : `${item.playerName || 'row'}-${index}`;
+  }, [category]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Header */}
       <View
         style={[
           styles.header,
@@ -343,16 +334,14 @@ export default function RankingsDrawerScreen() {
           },
         ]}
       >
-        <TouchableOpacity onPress={openDrawer} style={styles.headerBtn}>
+        <TouchableOpacity onPress={openDrawer} style={styles.headerBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
           <HamburgerIcon color={colors.text} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.text }]}>ICC Player Rankings</Text>
         <View style={{ width: 24 }} />
       </View>
 
-      {/* Selectors Bar */}
       <View style={[styles.filterBar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-        {/* Category Selector */}
         <View style={styles.categoryRow}>
           {[
             { key: 'batters', label: '🏏 Batters' },
@@ -366,7 +355,7 @@ export default function RankingsDrawerScreen() {
                 { borderColor: colors.border, backgroundColor: colors.background },
                 category === c.key && { backgroundColor: '#8B5CF6', borderColor: '#8B5CF6' },
               ]}
-              onPress={() => setCategory(c.key as any)}
+              onPress={() => setCategory(c.key as 'batters' | 'bowlers' | 'all-rounders')}
             >
               <Text
                 style={[
@@ -381,9 +370,7 @@ export default function RankingsDrawerScreen() {
           ))}
         </View>
 
-        {/* Format & Scope Filter Row */}
         <View style={styles.subFilterRow}>
-          {/* Formats */}
           <View style={styles.pillGroup}>
             {(['T20', 'ODI', 'Test'] as const).map((fmt) => (
               <TouchableOpacity
@@ -393,10 +380,7 @@ export default function RankingsDrawerScreen() {
                   { borderColor: colors.border, backgroundColor: colors.background },
                   format === fmt && { backgroundColor: colors.primary, borderColor: colors.primary },
                 ]}
-                onPress={() => {
-                  setFormat(fmt);
-                  fetchRankings(fmt, scope, timeFilter, selectedAsOfDate);
-                }}
+                onPress={() => setFormat(fmt)}
               >
                 <Text
                   style={[
@@ -411,7 +395,6 @@ export default function RankingsDrawerScreen() {
             ))}
           </View>
 
-          {/* Scopes */}
           <View style={styles.pillGroup}>
             {(['career', 'tournament'] as const).map((scp) => (
               <TouchableOpacity
@@ -421,10 +404,7 @@ export default function RankingsDrawerScreen() {
                   { borderColor: colors.border, backgroundColor: colors.background },
                   scope === scp && { backgroundColor: 'rgba(139, 92, 246, 0.15)', borderColor: '#8B5CF6' },
                 ]}
-                onPress={() => {
-                  setScope(scp);
-                  fetchRankings(format, scp, timeFilter, selectedAsOfDate, selectedTournamentId);
-                }}
+                onPress={() => setScope(scp)}
               >
                 <Text
                   style={[
@@ -440,7 +420,6 @@ export default function RankingsDrawerScreen() {
           </View>
         </View>
 
-        {/* Tournament selector bar when Tourney scope is active */}
         {scope === 'tournament' && (
           <ScrollView
             horizontal
@@ -453,10 +432,7 @@ export default function RankingsDrawerScreen() {
                 { borderColor: colors.border, backgroundColor: colors.background },
                 !selectedTournamentId && { backgroundColor: 'rgba(139, 92, 246, 0.16)', borderColor: '#8B5CF6' },
               ]}
-              onPress={() => {
-                setSelectedTournamentId(null);
-                fetchRankings(format, 'tournament', timeFilter, selectedAsOfDate, null);
-              }}
+              onPress={() => setSelectedTournamentId(null)}
             >
               <Text
                 style={[
@@ -478,10 +454,7 @@ export default function RankingsDrawerScreen() {
                     { borderColor: colors.border, backgroundColor: colors.background },
                     active && { backgroundColor: '#8B5CF6', borderColor: '#8B5CF6' },
                   ]}
-                  onPress={() => {
-                    setSelectedTournamentId(t._id);
-                    fetchRankings(format, 'tournament', timeFilter, selectedAsOfDate, t._id);
-                  }}
+                  onPress={() => setSelectedTournamentId(t._id)}
                 >
                   <Text
                     style={[
@@ -498,7 +471,6 @@ export default function RankingsDrawerScreen() {
           </ScrollView>
         )}
 
-        {/* Time-Based Period / As-Of Date Filter Bar */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -532,7 +504,6 @@ export default function RankingsDrawerScreen() {
             onPress={() => {
               setTimeFilter('recent');
               setSelectedAsOfDate(null);
-              fetchRankings(format, scope, 'recent', null);
             }}
           >
             <Text
@@ -555,7 +526,6 @@ export default function RankingsDrawerScreen() {
             onPress={() => {
               setTimeFilter('year');
               setSelectedAsOfDate(null);
-              fetchRankings(format, scope, 'year', null);
             }}
           >
             <Text
@@ -578,7 +548,6 @@ export default function RankingsDrawerScreen() {
             onPress={() => {
               setTimeFilter('30days');
               setSelectedAsOfDate(null);
-              fetchRankings(format, scope, '30days', null);
             }}
           >
             <Text
@@ -615,7 +584,6 @@ export default function RankingsDrawerScreen() {
           </TouchableOpacity>
         </ScrollView>
 
-        {/* Active As-Of-Date Notification Banner */}
         {timeFilter !== 'all' && (
           <View style={[styles.activeBanner, { backgroundColor: isDarkMode ? '#1e1b4b' : '#ede9fe' }]}>
             <Text style={[styles.activeBannerText, { color: '#8b5cf6' }]} numberOfLines={1}>
@@ -635,50 +603,44 @@ export default function RankingsDrawerScreen() {
         )}
       </View>
 
-      {/* Rankings List */}
-      <FlatList
-        data={isLoading ? [] : currentData}
-        keyExtractor={(item, index) => `${item.playerId || index}-${index}`}
-        renderItem={renderRankingItem}
-        contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
-          isLoading ? (
-            <View style={styles.loaderContainer}>
-              <ActivityIndicator size="large" color="#8B5CF6" />
-              <Text style={[styles.loadingText, { color: colors.textMuted }]}>
-                Calculating {format} {category} rankings...
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.emptyContainer}>
-              <Text style={{ fontSize: 36, marginBottom: 8 }}>⭐</Text>
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>No Qualified Players</Text>
-              <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
-                No matches found or minimum sample requirements not met for {format} ({scope})
-                {selectedAsOfDate ? ` up to ${selectedAsOfDate}` : ''}.
-              </Text>
-              {timeFilter !== 'all' && (
-                <TouchableOpacity
-                  style={[styles.resetEmptyBtn, { backgroundColor: '#8B5CF6' }]}
-                  onPress={handleResetToAllTime}
-                >
-                  <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>Reset to All-Time</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )
-        }
-      />
+      {isLoading ? (
+        <ListSkeletonGroup count={6} itemHeight={86} />
+      ) : errorMsg && currentData.length === 0 ? (
+        <ErrorStateView message={errorMsg} onRetry={onRefresh} />
+      ) : (
+        <FlatList
+          data={currentData}
+          keyExtractor={keyExtractor}
+          renderItem={renderRankingItem}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#8B5CF6" />}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews
+          ListEmptyComponent={
+            <EmptyStateView
+              icon="⭐"
+              title="No Qualified Players"
+              subtitle={`No matches found or minimum sample requirements not met for ${format} (${scope})${selectedAsOfDate ? ` up to ${selectedAsOfDate}` : ''}.`}
+              actionLabel={timeFilter !== 'all' ? 'Reset to All-Time' : undefined}
+              onAction={timeFilter !== 'all' ? handleResetToAllTime : undefined}
+            />
+          }
+        />
+      )}
 
-      {/* Modal: Pick As-Of Date / Historical Point in Time */}
       <Modal
         visible={isDatePickerVisible}
         transparent
         animationType="fade"
         onRequestClose={() => setIsDatePickerVisible(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
           <View style={[styles.modalContent, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>📅 View Past Rankings</Text>
@@ -690,7 +652,6 @@ export default function RankingsDrawerScreen() {
               Select any past date to view who held the #1 spot and podium ranks on that exact day.
             </Text>
 
-            {/* Quick Match Dates (if available from matches) */}
             {rankings.availableMatchDates && rankings.availableMatchDates.length > 0 && (
               <View style={{ marginBottom: 14 }}>
                 <Text style={[styles.sectionSubtitle, { color: colors.text }]}>Recent Match Days:</Text>
@@ -725,7 +686,6 @@ export default function RankingsDrawerScreen() {
               </View>
             )}
 
-            {/* Manual Date Input */}
             <Text style={[styles.sectionSubtitle, { color: colors.text }]}>Or Enter Custom Date (YYYY-MM-DD):</Text>
             <View style={[styles.inputRow, { borderColor: colors.border, backgroundColor: colors.background }]}>
               <TextInput
@@ -744,7 +704,6 @@ export default function RankingsDrawerScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Action buttons */}
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={[styles.modalCloseBtn, { borderColor: colors.border }]}
@@ -756,7 +715,7 @@ export default function RankingsDrawerScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

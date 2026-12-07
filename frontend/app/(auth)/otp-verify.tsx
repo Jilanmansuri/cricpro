@@ -128,7 +128,7 @@ export default function OtpVerifyScreen() {
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Enter Verification Code</Text>
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-            We've sent a 6-digit verification code to
+            We&apos;ve sent a 6-digit verification code to
           </Text>
           <Text style={[styles.emailHighlight, { color: colors.primary }]}>
             {maskedEmail || email || 'your email'}
@@ -216,7 +216,7 @@ export default function OtpVerifyScreen() {
                   <ActivityIndicator size="small" color={colors.primary} />
                 ) : (
                   <Text style={[styles.resendText, { color: colors.primary }]}>
-                    Didn't get code? <Text style={{ fontWeight: '800', textDecorationLine: 'underline' }}>Resend Code</Text>
+                    Didn&apos;t get code? <Text style={{ fontWeight: '800', textDecorationLine: 'underline' }}>Resend Code</Text>
                   </Text>
                 )}
               </TouchableOpacity>

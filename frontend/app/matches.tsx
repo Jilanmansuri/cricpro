@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -18,24 +18,12 @@ import * as Sharing from 'expo-sharing';
 import { useTheme } from '../components/Theme';
 import Card from '../components/Card';
 import TeamLogo from '../components/TeamLogo';
+import { BackIcon, SearchIcon } from '../components/Icons';
+import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../components/StateViews';
+import { exportBase64Document } from '../utils/fileExport';
 import api from '../services/api';
 import { bulkExportMatches } from '../services/matchService';
 import Svg, { Path } from 'react-native-svg';
-
-const BackIcon = ({ color }: { color: string }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill={color} />
-  </Svg>
-);
-
-const SearchIcon = ({ color }: { color: string }) => (
-  <Svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
-      fill={color}
-    />
-  </Svg>
-);
 
 const CheckboxCheckedIcon = ({ color }: { color: string }) => (
   <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
@@ -63,6 +51,7 @@ export default function MatchesScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [matches, setMatches] = useState<any[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -71,59 +60,74 @@ export default function MatchesScreen() {
   const [search, setSearch] = useState('');
   const [selectedFormat, setSelectedFormat] = useState<'All' | 'T20' | 'ODI' | 'Test'>('All');
 
-  // Bulk selection & export states
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedMatchIds, setSelectedMatchIds] = useState<string[]>([]);
   const [isExporting, setIsExporting] = useState(false);
   const [exportFormat, setExportFormat] = useState<'pdf' | 'html' | 'csv'>('pdf');
 
-  const fetchMatches = async (pageNum = 1, isRefresh = false) => {
+  const requestSeqRef = useRef(0);
+
+  const fetchMatches = useCallback(async (pageNum = 1, isRefresh = false) => {
+    const seq = ++requestSeqRef.current;
+    if (pageNum === 1 && !isRefresh) {
+      setIsLoading(true);
+      setErrorMsg(null);
+    }
     try {
-      if (pageNum === 1 && !isRefresh) setIsLoading(true);
       const res = await api.get(`/matches?page=${pageNum}&limit=15`);
+      if (seq !== requestSeqRef.current) return;
+
       if (res?.data?.success) {
-        const newMatches = res.data.data || [];
+        const newMatches = Array.isArray(res.data.data) ? res.data.data : [];
         const total = res.data.pagination?.total || newMatches.length;
         setTotalMatches(total);
 
         if (pageNum === 1) {
           setMatches(newMatches);
         } else {
-          setMatches((prev) => [...prev, ...newMatches]);
+          setMatches((prev) => {
+            const seen = new Set(prev.map((m) => m._id));
+            return [...prev, ...newMatches.filter((m: any) => !seen.has(m._id))];
+          });
         }
 
         const totalPages = res.data.pagination?.pages || 1;
         setHasMore(pageNum < totalPages);
         setPage(pageNum);
       }
-    } catch (err) {
-      console.error('Error fetching matches:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      if (pageNum === 1) {
+        setErrorMsg(err?.response?.data?.message || 'Unable to load matches.');
+      }
     } finally {
-      setIsLoading(false);
-      setRefreshing(false);
-      setLoadingMore(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+        setRefreshing(false);
+        setLoadingMore(false);
+      }
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      fetchMatches(1);
-    }, [])
+      fetchMatches(1, false);
+    }, [fetchMatches])
   );
 
-  const handleRefresh = () => {
+  const handleRefresh = useCallback(() => {
     setRefreshing(true);
     fetchMatches(1, true);
-  };
+  }, [fetchMatches]);
 
-  const handleLoadMore = () => {
+  const handleLoadMore = useCallback(() => {
     if (!loadingMore && hasMore && !isLoading) {
       setLoadingMore(true);
       fetchMatches(page + 1);
     }
-  };
+  }, [fetchMatches, hasMore, isLoading, loadingMore, page]);
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     if (isSelectionMode) {
       setIsSelectionMode(false);
       setSelectedMatchIds([]);
@@ -134,56 +138,52 @@ export default function MatchesScreen() {
     } else {
       router.replace('/(drawer)/(tabs)');
     }
-  };
+  }, [isSelectionMode, router]);
 
-  const toggleSelectionMode = () => {
-    if (isSelectionMode) {
-      setIsSelectionMode(false);
-      setSelectedMatchIds([]);
-    } else {
-      setIsSelectionMode(true);
-    }
-  };
+  const toggleSelectionMode = useCallback(() => {
+    setIsSelectionMode((prev) => {
+      if (prev) setSelectedMatchIds([]);
+      return !prev;
+    });
+  }, []);
 
-  const toggleMatchSelection = (matchId: string) => {
+  const toggleMatchSelection = useCallback((matchId: string) => {
     setSelectedMatchIds((prev) =>
       prev.includes(matchId) ? prev.filter((id) => id !== matchId) : [...prev, matchId]
     );
-  };
+  }, []);
 
-  const filteredMatches = matches.filter((m) => {
-    // Format filter
-    if (selectedFormat !== 'All') {
-      const fmt = (m.format || (Number(m.overs) <= 20 ? 'T20' : Number(m.overs) <= 50 ? 'ODI' : 'Test')).toUpperCase();
-      if (fmt !== selectedFormat.toUpperCase()) return false;
-    }
+  const filteredMatches = useMemo(() => {
+    return matches.filter((m) => {
+      if (selectedFormat !== 'All') {
+        const fmt = (m.format || (Number(m.overs) <= 20 ? 'T20' : Number(m.overs) <= 50 ? 'ODI' : 'Test')).toUpperCase();
+        if (fmt !== selectedFormat.toUpperCase()) return false;
+      }
 
-    // Search filter
-    if (!search.trim()) return true;
-    const q = search.toLowerCase().trim();
-    const teamAName = (m.teamA?.name || '').toLowerCase();
-    const teamBName = (m.teamB?.name || '').toLowerCase();
-    const venueName = (m.venueId?.name || m.venueName || '').toLowerCase();
-    const resultText = (m.result || '').toLowerCase();
+      if (!search.trim()) return true;
+      const q = search.toLowerCase().trim();
+      const teamAName = (m.teamA?.name || '').toLowerCase();
+      const teamBName = (m.teamB?.name || '').toLowerCase();
+      const venueName = (m.venueId?.name || m.venueName || '').toLowerCase();
+      const resultText = (m.result || '').toLowerCase();
 
-    return teamAName.includes(q) || teamBName.includes(q) || venueName.includes(q) || resultText.includes(q);
-  });
+      return teamAName.includes(q) || teamBName.includes(q) || venueName.includes(q) || resultText.includes(q);
+    });
+  }, [matches, search, selectedFormat]);
 
-  const handleSelectAll = () => {
+  const handleSelectAll = useCallback(() => {
     const allFilteredIds = filteredMatches.map((m) => m._id);
     const areAllSelected = allFilteredIds.length > 0 && allFilteredIds.every((id) => selectedMatchIds.includes(id));
 
     if (areAllSelected) {
-      // Deselect all filtered
       setSelectedMatchIds((prev) => prev.filter((id) => !allFilteredIds.includes(id)));
     } else {
-      // Select all filtered
-      const combined = Array.from(new Set([...selectedMatchIds, ...allFilteredIds]));
-      setSelectedMatchIds(combined);
+      setSelectedMatchIds(Array.from(new Set([...selectedMatchIds, ...allFilteredIds])));
     }
-  };
+  }, [filteredMatches, selectedMatchIds]);
 
   const handleBulkExport = async (format: 'pdf' | 'html' | 'csv' = exportFormat) => {
+    if (isExporting) return;
     if (selectedMatchIds.length === 0) {
       Alert.alert('No Matches Selected', 'Please select at least 1 match to export.');
       return;
@@ -198,39 +198,13 @@ export default function MatchesScreen() {
 
       if (format === 'pdf') {
         const base64Data = res.base64 || (typeof res === 'string' ? res : '');
-        if (!base64Data) throw new Error('No PDF data received from server');
-
-        if (Platform.OS === 'web') {
-          const byteCharacters = atob(base64Data);
-          const byteNumbers = new Array(byteCharacters.length);
-          for (let i = 0; i < byteCharacters.length; i++) {
-            byteNumbers[i] = byteCharacters.charCodeAt(i);
-          }
-          const byteArray = new Uint8Array(byteNumbers);
-          const blob = new Blob([byteArray], { type: 'application/pdf' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          a.click();
-          URL.revokeObjectURL(url);
-          Alert.alert('Exported', `Bulk PDF scorecard downloaded as ${filename}`);
-        } else {
-          const fileUri = `${FileSystem.documentDirectory}${filename}`;
-          await FileSystem.writeAsStringAsync(fileUri, base64Data, {
-            encoding: FileSystem.EncodingType.Base64,
-          });
-
-          if (await Sharing.isAvailableAsync()) {
-            await Sharing.shareAsync(fileUri, {
-              mimeType: 'application/pdf',
-              dialogTitle: `Export ${selectedMatchIds.length} Matches PDF Report`,
-              UTI: 'com.adobe.pdf',
-            });
-          } else {
-            Alert.alert('Export Complete', `Scorecard PDF saved successfully.`);
-          }
-        }
+        await exportBase64Document({
+          base64: base64Data,
+          filename,
+          mimeType: 'application/pdf',
+          dialogTitle: `Export ${selectedMatchIds.length} Matches PDF Report`,
+          webSuccessMessage: `Bulk PDF scorecard downloaded as ${filename}`,
+        });
       } else {
         const textPayload = typeof res === 'string' ? res : res.data || '';
         if (Platform.OS === 'web') {
@@ -541,24 +515,26 @@ export default function MatchesScreen() {
         </View>
       )}
 
-      {/* Matches List */}
       {isLoading ? (
-        <View style={styles.loaderCenter}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={[styles.loaderText, { color: colors.textMuted }]}>Loading matches...</Text>
-        </View>
+        <ListSkeletonGroup count={6} itemHeight={110} />
+      ) : errorMsg && matches.length === 0 ? (
+        <ErrorStateView message={errorMsg} onRetry={handleRefresh} />
       ) : (
         <FlatList
           data={filteredMatches}
           keyExtractor={(item) => item._id}
           renderItem={renderMatchCard}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: isSelectionMode && selectedMatchIds.length > 0 ? insets.bottom + 95 : insets.bottom + 24 },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={[colors.primary]} />
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={[colors.primary]} tintColor={colors.primary} />
           }
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.3}
@@ -570,15 +546,14 @@ export default function MatchesScreen() {
             ) : null
           }
           ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Text style={{ fontSize: 44, marginBottom: 12 }}>🏏</Text>
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>No Matches Found</Text>
-              <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
-                {search.trim()
+            <EmptyStateView
+              title="No Matches Found"
+              subtitle={
+                search.trim()
                   ? `No matches match "${search}" in ${selectedFormat} format.`
-                  : 'No matches uploaded yet. Snap or upload your cricket scorecard in the Upload tab!'}
-              </Text>
-            </View>
+                  : 'No matches uploaded yet. Snap or upload your cricket scorecard in the Upload tab!'
+              }
+            />
           }
         />
       )}

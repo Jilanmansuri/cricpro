@@ -1,21 +1,38 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert, ActivityIndicator, KeyboardAvoidingView, Platform, Modal } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { useTheme } from '../../../components/Theme';
 import { Button } from '../../../components/Button';
 import Card from '../../../components/Card';
 import api from '../../../services/api';
 import { uploadScorecard } from '../../../services/matchService';
-import SyncManager from '../../../services/SyncManager';
+import { clientCache } from '../../../services/cache';
 import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
-import { Swipeable } from 'react-native-gesture-handler';
-import Svg, { Path } from 'react-native-svg';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { ErrorAlertModal } from '../../../components/ErrorAlertModal';
 import { parseApiError, AppErrorInfo } from '../../../utils/errorHelper';
 import StadiumPicker from '../../../components/StadiumPicker';
-import { POPULAR_STADIUM_CHIPS } from '../../../constants/stadiums';
 import { NameMappingModal } from '../../../components/NameMappingModal';
+import { CameraIcon, GalleryIcon } from '../../../components/Icons';
+import { BatterRowCard } from '../../../components/upload/BatterRowCard';
+import { BowlerRowCard } from '../../../components/upload/BowlerRowCard';
+import { MissingFieldsModal } from '../../../components/upload/MissingFieldsModal';
+import { QuickTournamentModal } from '../../../components/upload/QuickTournamentModal';
+import {
+  computeMilestones,
+  computeFieldingCatches,
+  buildMatchSavePayload,
+} from '../../../utils/scorecardCalculations';
 import {
   ALL_DEFAULT_MAPPINGS,
   CSK_DEFAULT_TEAM_NAME,
@@ -30,79 +47,57 @@ import {
   replaceMappedNamesInText,
   fetchNameMappings,
 } from '../../../services/nameMappingService';
-
-const TrashIcon = ({ color }: { color: string }) => (
-  <Svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-    <Path d="M16 9v10H8V9h8m-1.5-6h-5l-1 1H5v2h14V4h-3.5l-1-1zM18 7H6v12c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7z" fill={color} />
-  </Svg>
-);
-
-const CameraIcon = ({ color }: { color: string }) => (
-  <Svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-
-    <Path d="M12 15a3 3 0 100-6 3 3 0 000 6z" fill={color} />
-    <Path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z" fill={color} />
-  </Svg>
-);
-
-const GalleryIcon = ({ color }: { color: string }) => (
-  <Svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-    <Path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" fill={color} />
-  </Svg>
-);
+import {
+  MatchInfoForm,
+  MissingFieldItem,
+  PlayerSummary,
+  TeamCandidate,
+  TournamentSummary,
+  UploadBatterRow,
+  UploadBowlerRow,
+} from '../../../types/cricket';
 
 const TABS = ['Scan OCR', 'Details', 'Batting', 'Bowling', 'Review'];
-
-const PlayerAutocomplete = ({ value, onChangeText, onBlurTransform, players, colors, styles }: any) => {
-  const [showSuggestions, setShowSuggestions] = useState(false);
-
-  const filtered = players
-    .filter((p: any) => p.name.toLowerCase().includes(value.toLowerCase()) && p.name.toLowerCase() !== value.toLowerCase())
-    .slice(0, 5);
-
-  return (
-    <View style={{ position: 'relative', zIndex: showSuggestions ? 999 : 1 }}>
-      <TextInput
-        style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]}
-        value={value}
-        onChangeText={(t) => {
-          onChangeText(t);
-          setShowSuggestions(true);
-        }}
-        onFocus={() => setShowSuggestions(true)}
-        onBlur={() => {
-          if (onBlurTransform && value) {
-            const transformed = onBlurTransform(value);
-            if (transformed && transformed !== value) {
-              onChangeText(transformed);
-            }
-          }
-          setTimeout(() => setShowSuggestions(false), 200);
-        }}
-        placeholder="Player Name"
-        placeholderTextColor={colors.textMuted}
-      />
-      {showSuggestions && filtered.length > 0 && (
-        <View style={{ position: 'absolute', top: 50, left: 0, right: 0, backgroundColor: colors.surfaceLighter || '#333', borderRadius: 8, elevation: 5, zIndex: 1000, borderWidth: 1, borderColor: colors.border }}>
-          {filtered.map((p: any) => (
-            <TouchableOpacity key={p._id} style={{ padding: 12, borderBottomWidth: 1, borderBottomColor: colors.border }} onPress={() => { onChangeText(p.name); setShowSuggestions(false); }}>
-              <Text style={{ color: colors.text }}>{p.name}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-    </View>
-  );
-};
 
 export default function ManualMatchEntry() {
   const { colors } = useTheme();
   const router = useRouter();
-  const { tournamentId: paramTournamentId } = useLocalSearchParams<{ tournamentId?: string }>();
+  const { tournamentId: paramTournamentId } = useLocalSearchParams<{ tournamentId?: string | string[] }>();
+
+  const rowSeqRef = useRef(0);
+  const nextRowId = useCallback((prefix: string) => {
+    rowSeqRef.current += 1;
+    return `${prefix}_${Date.now()}_${rowSeqRef.current}`;
+  }, []);
+
+  const createInitialBatting = useCallback((): UploadBatterRow[] =>
+    Array.from({ length: 11 }).map((_, i) => ({
+      id: `init_bat_${Date.now()}_${i}`,
+      name: '',
+      outStatus: 'out',
+      runs: '0',
+      balls: '0',
+      fours: '0',
+      sixes: '0',
+    })), []);
+
+  const createInitialBowling = useCallback((): UploadBowlerRow[] =>
+    Array.from({ length: 11 }).map((_, i) => ({
+      id: `init_bowl_${Date.now()}_${i}`,
+      name: '',
+      overs: '0',
+      maidens: '0',
+      runs: '0',
+      wickets: '0',
+      hattricks: '0',
+      fiveWickets: '0',
+    })), []);
+
   const [activeTab, setActiveTab] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const isSavingRef = useRef(false);
   const [isOcrLoading, setIsOcrLoading] = useState(false);
+  const isOcrLoadingRef = useRef(false);
   const [ocrStatusText, setOcrStatusText] = useState<string>('');
   const [selectedImages, setSelectedImages] = useState<string[]>([]);
   const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
@@ -114,144 +109,70 @@ export default function ManualMatchEntry() {
   const [teamBLogo, setTeamBLogo] = useState<string>('');
   const [teamAMasterId, setTeamAMasterId] = useState<string>(CSK_DEFAULT_MASTER_ID);
   const [teamBMasterId, setTeamBMasterId] = useState<string>('');
-  const [teamACandidates, setTeamACandidates] = useState<any[]>([]);
-  const [teamBCandidates, setTeamBCandidates] = useState<any[]>([]);
+  const [teamACandidates, setTeamACandidates] = useState<TeamCandidate[]>([]);
+  const [teamBCandidates, setTeamBCandidates] = useState<TeamCandidate[]>([]);
   const [teamANeedsReview, setTeamANeedsReview] = useState<boolean>(false);
   const [teamBNeedsReview, setTeamBNeedsReview] = useState<boolean>(false);
   const [missingFieldsModalVisible, setMissingFieldsModalVisible] = useState<boolean>(false);
-  const [missingFields, setMissingFields] = useState<Array<{ key: string; label: string; placeholder: string; value: string }>>([]);
-  const [matchMilestones, setMatchMilestones] = useState<{
-    centuries?: any[];
-    fifties?: any[];
-    topBowlers?: any[];
-    highestIndividualScore?: string | null;
-    bestBatter?: string | null;
-    bestBowler?: string | null;
-  } | null>(null);
+  const [missingFields, setMissingFields] = useState<MissingFieldItem[]>([]);
+  const [matchMilestones, setMatchMilestones] = useState<any | null>(null);
 
   const [activeError, setActiveError] = useState<AppErrorInfo | null>(null);
   const [showErrorModal, setShowErrorModal] = useState<boolean>(false);
 
-  const [matchInfo, setMatchInfo] = useState({
+  const incomingTournamentId = Array.isArray(paramTournamentId) ? paramTournamentId[0] : paramTournamentId;
+
+  const [matchInfo, setMatchInfo] = useState<MatchInfoForm>(() => ({
     date: new Date().toISOString().split('T')[0],
     teamName: CSK_DEFAULT_TEAM_NAME,
     opponentTeam: '',
     venueName: '',
-    tournamentId: '',
+    tournamentId: incomingTournamentId || '',
     matchType: 'T20',
     overs: '20',
     result: '',
     mvp: '',
-  });
-
-  const initialBatting = () => Array.from({ length: 11 }).map((_, i) => ({
-    id: Date.now().toString() + i, name: '', outStatus: 'out', runs: '0', balls: '0', fours: '0', sixes: '0'
-  }));
-  const initialBowling = () => Array.from({ length: 11 }).map((_, i) => ({
-    id: Date.now().toString() + i + 100, name: '', overs: '0', maidens: '0', runs: '0', wickets: '0', hattricks: '0', fiveWickets: '0'
   }));
 
-  const [batting, setBatting] = useState<any[]>(initialBatting());
-  const [bowling, setBowling] = useState<any[]>(initialBowling());
-  const [teamBBatting, setTeamBBatting] = useState<any[]>([]);
-  const [teamABowling, setTeamABowling] = useState<any[]>([]);
-  const [extrasA, setExtrasA] = useState<number>(0);
-  const [extrasB, setExtrasB] = useState<number>(0);
-  const [dbPlayers, setDbPlayers] = useState<any[]>([]);
+  const [batting, setBatting] = useState<UploadBatterRow[]>(() => createInitialBatting());
+  const [bowling, setBowling] = useState<UploadBowlerRow[]>(() => createInitialBowling());
+  const [teamBBatting, setTeamBBatting] = useState<UploadBatterRow[]>([]);
+  const [teamABowling, setTeamABowling] = useState<UploadBowlerRow[]>([]);
+  const [extrasAStr, setExtrasAStr] = useState<string>('0');
+  const [extrasBStr, setExtrasBStr] = useState<string>('0');
+  const [dbPlayers, setDbPlayers] = useState<PlayerSummary[]>([]);
   const [nameMappings, setNameMappings] = useState<PlayerNameMappingItem[]>(ALL_DEFAULT_MAPPINGS);
   const [mappingModalVisible, setMappingModalVisible] = useState(false);
-  const [tournaments, setTournaments] = useState<any[]>([]);
+  const [tournaments, setTournaments] = useState<TournamentSummary[]>([]);
   const [quickTourneyModalVisible, setQuickTourneyModalVisible] = useState(false);
   const [newTourneyName, setNewTourneyName] = useState('');
   const [isCreatingTourney, setIsCreatingTourney] = useState(false);
   const [cskTeamMaster, setCskTeamMaster] = useState<{ id: string | null; logo: string }>({ id: null, logo: '' });
 
+  const extrasA = useMemo(() => Math.max(0, Number(extrasAStr) || 0), [extrasAStr]);
+  const extrasB = useMemo(() => Math.max(0, Number(extrasBStr) || 0), [extrasBStr]);
+
   const mappingLookup = useMemo(() => buildMappingLookup(nameMappings), [nameMappings]);
   const teamMappingLookup = useMemo(() => buildTeamMappingLookup(nameMappings), [nameMappings]);
 
-  const computedMilestones = useMemo(() => {
-    const allBatters = [
-      ...batting.map(b => ({ ...b, isTeamB: false, team: matchInfo.teamName || 'Team 1' })),
-      ...teamBBatting.map(b => ({ ...b, isTeamB: true, team: matchInfo.opponentTeam || 'Team 2' }))
-    ].filter(b => b.name && b.name.trim() !== '');
+  const computedMilestones = useMemo(
+    () =>
+      computeMilestones({
+        batting,
+        teamBBatting,
+        bowling,
+        teamABowling,
+        teamName: matchInfo.teamName,
+        opponentTeam: matchInfo.opponentTeam,
+        matchMilestones,
+      }),
+    [batting, teamBBatting, bowling, teamABowling, matchInfo.teamName, matchInfo.opponentTeam, matchMilestones]
+  );
 
-    const allBowlers = [
-      ...bowling.map(b => ({ ...b, isTeamA: false, team: matchInfo.opponentTeam || 'Team 2' })),
-      ...teamABowling.map(b => ({ ...b, isTeamA: true, team: matchInfo.teamName || 'Team 1' }))
-    ].filter(b => b.name && b.name.trim() !== '');
-
-    const liveCenturies = allBatters.filter(b => (Number(b.runs) || 0) >= 100);
-    const liveFifties = allBatters.filter(b => (Number(b.runs) || 0) >= 50 && (Number(b.runs) || 0) < 100);
-    const liveTopBowlers = allBowlers.filter(b => (Number(b.wickets) || 0) >= 3);
-
-    let topBatter: any = null;
-    let maxRuns = 0;
-    for (const b of allBatters) {
-      const r = Number(b.runs) || 0;
-      if (r > maxRuns) {
-        maxRuns = r;
-        topBatter = b;
-      }
-    }
-
-    let topBowler: any = null;
-    let maxWickets = 0;
-    for (const b of allBowlers) {
-      const w = Number(b.wickets) || 0;
-      if (w > maxWickets) {
-        maxWickets = w;
-        topBowler = b;
-      }
-    }
-
-    const highestIndividual = topBatter
-      ? `${topBatter.name} ${topBatter.runs}${((topBatter.outStatus || '').toLowerCase().includes('not') ? '*' : '')} (${topBatter.balls || 0} balls)`
-      : null;
-
-    return {
-      centuries: liveCenturies,
-      fifties: liveFifties,
-      topBowlers: (matchMilestones?.topBowlers && matchMilestones.topBowlers.length > 0)
-        ? matchMilestones.topBowlers
-        : liveTopBowlers,
-      highestIndividualScore: matchMilestones?.highestIndividualScore || highestIndividual,
-      bestBatter: matchMilestones?.bestBatter || (topBatter ? `${topBatter.name} (${topBatter.runs} runs)` : null),
-      bestBowler: matchMilestones?.bestBowler || (topBowler ? `${topBowler.name} (${topBowler.wickets} wkts)` : null),
-    };
-  }, [batting, teamBBatting, bowling, teamABowling, matchInfo.teamName, matchInfo.opponentTeam, matchMilestones]);
-
-  const computedFieldingCatches = useMemo(() => {
-    // Team B dismissals -> catches for our team
-    const catchesList: Array<{ fielder: string; count: number }> = [];
-    const catchCounts: { [name: string]: number } = {};
-    const catchRegex = /\b(?:c|caught)\s+(.+?)(?:\s+b\s+(.+)|$)/i;
-    const cAndBRegex = /\b(?:c\s*&\s*b|caught\s+and\s+bowled)\s+(.+)/i;
-
-    teamBBatting.forEach(b => {
-      const text = (b.dismissalText || b.outStatus || '').trim();
-      let fName = b.fielder ? b.fielder.trim() : null;
-      if (cAndBRegex.test(text)) {
-        const m = text.match(cAndBRegex);
-        if (m && m[1]) fName = m[1].trim();
-        else if (b.bowler) fName = b.bowler.trim();
-      } else if (catchRegex.test(text)) {
-        const m = text.match(catchRegex);
-        if (m && m[1]) fName = m[1].trim();
-      }
-      if (fName) {
-        const subM = fName.match(/\bsub\s*\(([^)]+)\)/i);
-        if (subM && subM[1]) fName = subM[1].trim();
-        if (!['sub', 'substitute', 'out'].includes(fName.toLowerCase())) {
-          catchCounts[fName] = (catchCounts[fName] || 0) + 1;
-        }
-      }
-    });
-
-    for (const [name, count] of Object.entries(catchCounts)) {
-      catchesList.push({ fielder: name, count });
-    }
-    return catchesList;
-  }, [teamBBatting]);
+  const computedFieldingCatches = useMemo(
+    () => computeFieldingCatches(teamBBatting),
+    [teamBBatting]
+  );
 
   const [battingInnings, setBattingInnings] = useState<'teamA' | 'teamB'>('teamA');
   const [bowlingInnings, setBowlingInnings] = useState<'teamB' | 'teamA'>('teamB');
@@ -268,48 +189,59 @@ export default function ManualMatchEntry() {
   }, []);
 
   useEffect(() => {
-    api.get('/players?limit=100').then(res => {
-      const players = res.data.data;
-      setDbPlayers(players || []);
-    }).catch(err => console.error(err));
+    let active = true;
+    api.get('/players?limit=100')
+      .then((res) => {
+        if (active) setDbPlayers(res.data?.data || []);
+      })
+      .catch((err) => console.error(err));
 
-    fetchNameMappings().then(list => {
-      if (Array.isArray(list) && list.length > 0) {
-        setNameMappings(list);
-      }
-    }).catch(() => {});
+    fetchNameMappings()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setNameMappings(list);
+        }
+      })
+      .catch(() => {});
 
-    api.get('/teams?search=Chennai').then(res => {
-      const list = res.data?.data || [];
-      const csk = list.find((t: any) =>
-        t.teamId === 'IPL_CSK' ||
-        (t.name || '').toLowerCase().includes('chennai')
-      );
-      if (csk) {
-        setCskTeamMaster({ id: csk._id, logo: csk.logoUrl || csk.logo || '' });
-        setTeamAId(prev => prev || csk._id);
-        setTeamAMasterId(prev => prev || csk.teamId || CSK_DEFAULT_MASTER_ID);
-        setTeamALogo(prev => prev || csk.logoUrl || csk.logo || '');
-      }
-    }).catch(() => {});
+    api.get('/teams?search=Chennai')
+      .then((res) => {
+        if (!active) return;
+        const list = res.data?.data || [];
+        const csk = list.find(
+          (t: any) => t.teamId === 'IPL_CSK' || (t.name || '').toLowerCase().includes('chennai')
+        );
+        if (csk) {
+          setCskTeamMaster({ id: csk._id, logo: csk.logoUrl || csk.logo || '' });
+          setTeamAId((prev) => prev || csk._id);
+          setTeamAMasterId((prev) => prev || csk.teamId || CSK_DEFAULT_MASTER_ID);
+          setTeamALogo((prev) => prev || csk.logoUrl || csk.logo || '');
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       fetchTournamentsList();
-    }, [fetchTournamentsList])
+      if (incomingTournamentId) {
+        setMatchInfo((prev) =>
+          prev.tournamentId === incomingTournamentId
+            ? prev
+            : { ...prev, tournamentId: incomingTournamentId }
+        );
+      }
+    }, [fetchTournamentsList, incomingTournamentId])
   );
 
-  useEffect(() => {
-    const incomingId = Array.isArray(paramTournamentId) ? paramTournamentId[0] : paramTournamentId;
-    if (incomingId) {
-      setMatchInfo(prev => ({ ...prev, tournamentId: incomingId }));
-    }
-  }, [paramTournamentId]);
-
-  const handleQuickCreateTournament = async () => {
+  const handleQuickCreateTournament = useCallback(async () => {
+    if (isCreatingTourney) return;
     if (!newTourneyName.trim()) {
-      Alert.alert('Required', 'Tournament name enter karein.');
+      Alert.alert('Required', 'Please enter a tournament name.');
       return;
     }
     setIsCreatingTourney(true);
@@ -323,7 +255,7 @@ export default function ManualMatchEntry() {
       });
       if (res.data?.success && res.data?.data?._id) {
         await fetchTournamentsList();
-        setMatchInfo(prev => ({ ...prev, tournamentId: res.data.data._id }));
+        setMatchInfo((prev) => ({ ...prev, tournamentId: res.data.data._id }));
         setNewTourneyName('');
         setQuickTourneyModalVisible(false);
       }
@@ -332,34 +264,29 @@ export default function ManualMatchEntry() {
     } finally {
       setIsCreatingTourney(false);
     }
-  };
+  }, [fetchTournamentsList, isCreatingTourney, newTourneyName]);
 
-  const pickImage = async (fromCamera: boolean) => {
+  const pickImage = useCallback(async (fromCamera: boolean) => {
     try {
-      let permissionResult;
-      if (fromCamera) {
-        permissionResult = await ImagePicker.requestCameraPermissionsAsync();
-      } else {
-        permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      }
+      const permissionResult = fromCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permissionResult.granted) {
         Alert.alert('Permission Denied', 'Permission to access camera or gallery is required.');
         return;
       }
 
-      const remainingSlots = Math.max(1, 5 - selectedImages.length);
       if (selectedImages.length >= 5) {
         Alert.alert('Maximum Limit Reached', 'You can upload up to 5 scorecard photos at a time.');
         return;
       }
+      const remainingSlots = Math.max(1, 5 - selectedImages.length);
 
       if (fromCamera) {
-        const pickerResult = await ImagePicker.launchCameraAsync({
-          quality: 0.7,
-        });
+        const pickerResult = await ImagePicker.launchCameraAsync({ quality: 0.7 });
         if (!pickerResult.canceled && pickerResult.assets?.[0]?.uri) {
-          setSelectedImages(prev => [...prev, pickerResult.assets[0].uri].slice(0, 5));
+          setSelectedImages((prev) => [...prev, pickerResult.assets[0].uri].slice(0, 5));
         }
       } else {
         const pickerResult = await ImagePicker.launchImageLibraryAsync({
@@ -369,8 +296,8 @@ export default function ManualMatchEntry() {
           quality: 0.7,
         });
         if (!pickerResult.canceled && pickerResult.assets && pickerResult.assets.length > 0) {
-          const uris = pickerResult.assets.map(a => a.uri);
-          setSelectedImages(prev => [...prev, ...uris].slice(0, 5));
+          const uris = pickerResult.assets.map((a) => a.uri);
+          setSelectedImages((prev) => [...prev, ...uris].slice(0, 5));
         }
       }
     } catch (err: any) {
@@ -378,25 +305,27 @@ export default function ManualMatchEntry() {
       setActiveError(parsed);
       setShowErrorModal(true);
     }
-  };
+  }, [selectedImages.length]);
 
-  const removeSelectedImage = (index: number) => {
-    setSelectedImages(prev => prev.filter((_, i) => i !== index));
-  };
+  const removeSelectedImage = useCallback((index: number) => {
+    setSelectedImages((prev) => prev.filter((_, i) => i !== index));
+  }, []);
 
-  const clearAllImages = () => {
+  const clearAllImages = useCallback(() => {
     setSelectedImages([]);
     setExtractionEngine(null);
     setOcrConfidence(null);
     setValidationWarnings([]);
-  };
+  }, []);
 
-  const handleRunOcr = async () => {
+  const handleRunOcr = useCallback(async () => {
+    if (isOcrLoadingRef.current) return;
     if (selectedImages.length === 0) {
       Alert.alert('No Image', 'Please choose between 1 to 5 scorecard images from camera or gallery first.');
       return;
     }
 
+    isOcrLoadingRef.current = true;
     setIsOcrLoading(true);
     setOcrStatusText('Connecting to server...');
     try {
@@ -416,7 +345,6 @@ export default function ManualMatchEntry() {
           setMatchMilestones(d.milestones);
         }
 
-        // Populate matchInfo & Team Master resolution
         if (d.matchInfo) {
           setTeamAId(d.matchInfo.teamAId || null);
           setTeamBId(d.matchInfo.teamBId || null);
@@ -426,20 +354,20 @@ export default function ManualMatchEntry() {
           setTeamBMasterId(d.matchInfo.teamBMasterId || '');
           const detectedComp = (d.match?.competition || '').trim().toLowerCase();
           const matchedTourney = detectedComp
-            ? tournaments.find(t =>
-                (t.name || '').toLowerCase().includes(detectedComp) ||
-                detectedComp.includes((t.name || '').toLowerCase())
+            ? tournaments.find(
+                (t) =>
+                  (t.name || '').toLowerCase().includes(detectedComp) ||
+                  detectedComp.includes((t.name || '').toLowerCase())
               )
             : null;
-          const mappedTeamA = resolveMappedTeamName(
-            d.matchInfo.teamA || d.matchInfo.teamName || '',
-            teamMappingLookup
-          ) || CSK_DEFAULT_TEAM_NAME;
+          const mappedTeamA =
+            resolveMappedTeamName(d.matchInfo.teamA || d.matchInfo.teamName || '', teamMappingLookup) ||
+            CSK_DEFAULT_TEAM_NAME;
           const mappedTeamB = resolveMappedTeamName(
             d.matchInfo.teamB || d.matchInfo.opponentTeam || '',
             teamMappingLookup
           );
-          setMatchInfo(prev => {
+          setMatchInfo((prev) => {
             const mappedResultWithTeams = replaceMappedNamesInText(
               d.matchInfo.result || prev.result || '',
               teamMappingLookup
@@ -468,79 +396,51 @@ export default function ManualMatchEntry() {
           setTeamBCandidates(d.teamBResolution.candidates || []);
         }
 
-        // Populate Innings 1 / Team A Batting
+        const mapBatterRows = (rows: any[], prefix: string): UploadBatterRow[] =>
+          rows.map((row: any, idx: number) => ({
+            id: nextRowId(`${prefix}_${idx}`),
+            name: resolveMappedPlayerName(row.name || '', mappingLookup),
+            outStatus: row.dismissalStatus || row.outStatus || 'out',
+            runs: String(row.runs ?? 0),
+            balls: String(row.balls ?? 0),
+            fours: String(row.fours ?? 0),
+            sixes: String(row.sixes ?? 0),
+            dismissalText: replaceMappedNamesInText(row.dismissalText || '', mappingLookup),
+            dismissalType: row.dismissalType || '',
+            fielder: resolveMappedPlayerName(row.fielder || '', mappingLookup),
+            bowler: resolveMappedPlayerName(row.bowler || '', mappingLookup),
+          }));
+
+        const mapBowlerRows = (rows: any[], prefix: string): UploadBowlerRow[] =>
+          rows.map((row: any, idx: number) => ({
+            id: nextRowId(`${prefix}_${idx}`),
+            name: resolveMappedPlayerName(row.name || '', mappingLookup),
+            overs: String(row.overs ?? 0),
+            maidens: String(row.maidens ?? 0),
+            runs: String(row.runsConceded ?? row.runs ?? 0),
+            wickets: String(row.wickets ?? 0),
+            hattricks: String(row.hattricks ?? '0'),
+            fiveWickets: String(row.fiveWickets ?? (Number(row.wickets) >= 5 ? '1' : '0')),
+          }));
+
         if (d.teamABatting && d.teamABatting.length > 0) {
-          const formattedBat = d.teamABatting.map((row: any, idx: number) => ({
-            id: Date.now().toString() + idx,
-            name: resolveMappedPlayerName(row.name || '', mappingLookup),
-            outStatus: row.dismissalStatus || row.outStatus || 'out',
-            runs: String(row.runs ?? 0),
-            balls: String(row.balls ?? 0),
-            fours: String(row.fours ?? 0),
-            sixes: String(row.sixes ?? 0),
-            dismissalText: replaceMappedNamesInText(row.dismissalText || '', mappingLookup),
-            dismissalType: row.dismissalType || '',
-            fielder: resolveMappedPlayerName(row.fielder || '', mappingLookup),
-            bowler: resolveMappedPlayerName(row.bowler || '', mappingLookup),
-          }));
-          setBatting(formattedBat);
+          setBatting(mapBatterRows(d.teamABatting, 'ocr_batA'));
         }
-
-        // Populate Innings 1 / Team B Bowling
         if (d.teamBBowling && d.teamBBowling.length > 0) {
-          const formattedBowl = d.teamBBowling.map((row: any, idx: number) => ({
-            id: Date.now().toString() + idx + 100,
-            name: resolveMappedPlayerName(row.name || '', mappingLookup),
-            overs: String(row.overs ?? 0),
-            maidens: String(row.maidens ?? 0),
-            runs: String(row.runsConceded ?? row.runs ?? 0),
-            wickets: String(row.wickets ?? 0),
-            hattricks: String(row.hattricks ?? '0'),
-            fiveWickets: String(row.fiveWickets ?? (Number(row.wickets) >= 5 ? '1' : '0')),
-          }));
-          setBowling(formattedBowl);
+          setBowling(mapBowlerRows(d.teamBBowling, 'ocr_bowlB'));
         }
-
-        // Populate Innings 2 / Team B Batting
         if (d.teamBBatting && d.teamBBatting.length > 0) {
-          const formattedTBat = d.teamBBatting.map((row: any, idx: number) => ({
-            id: 'tb_' + Date.now().toString() + idx,
-            name: resolveMappedPlayerName(row.name || '', mappingLookup),
-            outStatus: row.dismissalStatus || row.outStatus || 'out',
-            runs: String(row.runs ?? 0),
-            balls: String(row.balls ?? 0),
-            fours: String(row.fours ?? 0),
-            sixes: String(row.sixes ?? 0),
-            dismissalText: replaceMappedNamesInText(row.dismissalText || '', mappingLookup),
-            dismissalType: row.dismissalType || '',
-            fielder: resolveMappedPlayerName(row.fielder || '', mappingLookup),
-            bowler: resolveMappedPlayerName(row.bowler || '', mappingLookup),
-          }));
-          setTeamBBatting(formattedTBat);
+          setTeamBBatting(mapBatterRows(d.teamBBatting, 'ocr_batB'));
         }
-
-        // Populate Innings 2 / Team A Bowling
         if (d.teamABowling && d.teamABowling.length > 0) {
-          const formattedTBowl = d.teamABowling.map((row: any, idx: number) => ({
-            id: 'ta_' + Date.now().toString() + idx + 200,
-            name: resolveMappedPlayerName(row.name || '', mappingLookup),
-            overs: String(row.overs ?? 0),
-            maidens: String(row.maidens ?? 0),
-            runs: String(row.runsConceded ?? row.runs ?? 0),
-            wickets: String(row.wickets ?? 0),
-            hattricks: String(row.hattricks ?? '0'),
-            fiveWickets: String(row.fiveWickets ?? (Number(row.wickets) >= 5 ? '1' : '0')),
-          }));
-          setTeamABowling(formattedTBowl);
+          setTeamABowling(mapBowlerRows(d.teamABowling, 'ocr_bowlA'));
         }
 
-        if (d.extrasA?.total) setExtrasA(Number(d.extrasA.total));
-        if (d.extrasB?.total) setExtrasB(Number(d.extrasB.total));
+        if (d.extrasA?.total !== undefined) setExtrasAStr(String(Number(d.extrasA.total) || 0));
+        if (d.extrasB?.total !== undefined) setExtrasBStr(String(Number(d.extrasB.total) || 0));
 
         const engineLabel = d.extractionEngine === 'gemini-vision' ? 'Gemini AI Vision' : 'Optical OCR';
-
-        // Check for essential fields that were NOT found in the scorecard image
-        const missing: Array<{ key: string; label: string; placeholder: string; value: string }> = [];
+        const missing: MissingFieldItem[] = [];
 
         const curTeamA = d.matchInfo?.teamA || d.matchInfo?.teamName || '';
         const curTeamB = d.matchInfo?.teamB || d.matchInfo?.opponentTeam || '';
@@ -559,7 +459,8 @@ export default function ManualMatchEntry() {
           missing.push({ key: 'venueName', label: 'Venue / Stadium', placeholder: 'e.g. Wankhede Stadium', value: '' });
         }
         if (!curDate.trim()) {
-          missing.push({ key: 'date', label: 'Match Date (YYYY-MM-DD)', placeholder: new Date().toISOString().split('T')[0], value: new Date().toISOString().split('T')[0] });
+          const today = new Date().toISOString().split('T')[0];
+          missing.push({ key: 'date', label: 'Match Date (YYYY-MM-DD)', placeholder: today, value: today });
         }
         if (!curOvers.trim()) {
           missing.push({ key: 'overs', label: 'Match Overs Limit', placeholder: '20', value: '20' });
@@ -590,16 +491,17 @@ export default function ManualMatchEntry() {
       setActiveError(parsed);
       setShowErrorModal(true);
     } finally {
+      isOcrLoadingRef.current = false;
       setIsOcrLoading(false);
     }
-  };
+  }, [mappingLookup, nextRowId, selectedImages, teamMappingLookup, tournaments]);
 
-  const handleUpdateMissingField = (key: string, val: string) => {
-    setMissingFields(prev => prev.map(f => f.key === key ? { ...f, value: val } : f));
-  };
+  const handleUpdateMissingField = useCallback((key: string, val: string) => {
+    setMissingFields((prev) => prev.map((f) => (f.key === key ? { ...f, value: val } : f)));
+  }, []);
 
-  const handleConfirmMissingFields = async () => {
-    const updatedInfo: any = { ...matchInfo };
+  const handleConfirmMissingFields = useCallback(async () => {
+    const updatedInfo: MatchInfoForm = { ...matchInfo };
     let newTeamA = matchInfo.teamName;
     let newTeamB = matchInfo.opponentTeam;
 
@@ -620,7 +522,7 @@ export default function ManualMatchEntry() {
             mappingLookup
           );
         } else {
-          updatedInfo[field.key] = val;
+          (updatedInfo as any)[field.key] = val;
         }
       }
     }
@@ -628,37 +530,39 @@ export default function ManualMatchEntry() {
     setMatchInfo(updatedInfo);
     setMissingFieldsModalVisible(false);
 
-    // If team names were manually filled, resolve against Team Master
     if (newTeamA && !teamAMasterId) {
       try {
         const resA = await api.post('/teams/resolve', { teamName: newTeamA });
-        if (resA.data.success && resA.data.data?.team) {
+        if (resA.data?.success && resA.data.data?.team) {
           setTeamAId(resA.data.data.team._id || null);
           setTeamAMasterId(resA.data.data.team.teamId || '');
           setTeamALogo(resA.data.data.team.logoUrl || resA.data.data.team.logo || '');
         }
-      } catch (e) { }
+      } catch {
+        // Optional team master resolution
+      }
     }
     if (newTeamB && !teamBMasterId) {
       try {
         const resB = await api.post('/teams/resolve', { teamName: newTeamB });
-        if (resB.data.success && resB.data.data?.team) {
+        if (resB.data?.success && resB.data.data?.team) {
           setTeamBId(resB.data.data.team._id || null);
           setTeamBMasterId(resB.data.data.team.teamId || '');
           setTeamBLogo(resB.data.data.team.logoUrl || resB.data.data.team.logo || '');
         }
-      } catch (e) { }
+      } catch {
+        // Optional team master resolution
+      }
     }
 
-    // Switch to Review tab to see complete scorecard with user filled missing items
     setActiveTab(4);
-  };
+  }, [mappingLookup, matchInfo, missingFields, teamAMasterId, teamBMasterId, teamMappingLookup]);
 
-  const loadCskBattingXI = () => {
+  const loadCskBattingXI = useCallback(() => {
     const applyXI = () => {
       setBatting(
         CSK_PLAYING_XI_ORDER.map((playerName, idx) => ({
-          id: `csk_bat_${Date.now()}_${idx}`,
+          id: nextRowId(`csk_bat_${idx}`),
           name: playerName,
           outStatus: 'out',
           runs: '0',
@@ -685,13 +589,13 @@ export default function ManualMatchEntry() {
     } else {
       applyXI();
     }
-  };
+  }, [batting, nextRowId]);
 
-  const loadCskBowlingUnit = () => {
+  const loadCskBowlingUnit = useCallback(() => {
     const applyBowlers = () => {
       setTeamABowling(
         CSK_DEFAULT_BOWLERS.map((playerName, idx) => ({
-          id: `csk_bowl_${Date.now()}_${idx}`,
+          id: nextRowId(`csk_bowl_${idx}`),
           name: playerName,
           overs: '4',
           maidens: '0',
@@ -715,82 +619,123 @@ export default function ManualMatchEntry() {
     } else {
       applyBowlers();
     }
-  };
+  }, [nextRowId, teamABowling]);
 
-  const addBatsman = () => {
-    setBatting([...batting, { id: Date.now().toString(), name: '', outStatus: 'out', runs: '0', balls: '0', fours: '0', sixes: '0' }]);
-  };
+  const addBatsman = useCallback(() => {
+    setBatting((prev) => [...prev, { id: nextRowId('bat'), name: '', outStatus: 'out', runs: '0', balls: '0', fours: '0', sixes: '0' }]);
+  }, [nextRowId]);
 
-  const updateBatsman = (id: string, field: string, value: string) => {
-    setBatting(batting.map(b => b.id === id ? { ...b, [field]: value } : b));
-  };
+  const updateBatsman = useCallback((id: string, field: keyof UploadBatterRow, value: string) => {
+    setBatting((prev) => prev.map((b) => (b.id === id ? { ...b, [field]: value } : b)));
+  }, []);
 
-  const removeBatsman = (id: string) => {
-    setBatting(batting.filter(b => b.id !== id));
-  };
+  const removeBatsman = useCallback((id: string) => {
+    setBatting((prev) => prev.filter((b) => b.id !== id));
+  }, []);
 
-  const addTeamBBatsman = () => {
-    setTeamBBatting(prev => [...prev, { id: 'tb_' + Date.now().toString(), name: '', outStatus: 'out', runs: '0', balls: '0', fours: '0', sixes: '0' }]);
-  };
+  const addTeamBBatsman = useCallback(() => {
+    setTeamBBatting((prev) => [...prev, { id: nextRowId('tb'), name: '', outStatus: 'out', runs: '0', balls: '0', fours: '0', sixes: '0' }]);
+  }, [nextRowId]);
 
-  const updateTeamBBatsman = (id: string, field: string, value: string) => {
-    setTeamBBatting(prev => prev.map(b => b.id === id ? { ...b, [field]: value } : b));
-  };
+  const updateTeamBBatsman = useCallback((id: string, field: keyof UploadBatterRow, value: string) => {
+    setTeamBBatting((prev) => prev.map((b) => (b.id === id ? { ...b, [field]: value } : b)));
+  }, []);
 
-  const updateBatterMilestone = (id: string, field: 'fastestFiftyBalls' | 'fastestHundredBalls', value: string, isTeamB?: boolean) => {
-    if (isTeamB) {
-      updateTeamBBatsman(id, field, value);
-    } else {
-      updateBatsman(id, field, value);
-    }
-  };
+  const removeTeamBBatsman = useCallback((id: string) => {
+    setTeamBBatting((prev) => prev.filter((b) => b.id !== id));
+  }, []);
 
-  const removeTeamBBatsman = (id: string) => {
-    setTeamBBatting(prev => prev.filter(b => b.id !== id));
-  };
+  const updateBatterMilestone = useCallback(
+    (id: string, field: 'fastestFiftyBalls' | 'fastestHundredBalls', value: string, isTeamB?: boolean) => {
+      if (isTeamB) {
+        updateTeamBBatsman(id, field, value);
+      } else {
+        updateBatsman(id, field, value);
+      }
+    },
+    [updateBatsman, updateTeamBBatsman]
+  );
 
-  const addBowler = () => {
-    setBowling([...bowling, { id: Date.now().toString(), name: '', overs: '0', maidens: '0', runs: '0', wickets: '0', hattricks: '0', fiveWickets: '0' }]);
-  };
+  const addBowler = useCallback(() => {
+    setBowling((prev) => [...prev, { id: nextRowId('bowl'), name: '', overs: '0', maidens: '0', runs: '0', wickets: '0', hattricks: '0', fiveWickets: '0' }]);
+  }, [nextRowId]);
 
-  const updateBowler = (id: string, field: string, value: string) => {
-    setBowling(bowling.map(b => b.id === id ? { ...b, [field]: value } : b));
-  };
+  const updateBowler = useCallback((id: string, field: keyof UploadBowlerRow, value: string) => {
+    setBowling((prev) => prev.map((b) => (b.id === id ? { ...b, [field]: value } : b)));
+  }, []);
 
-  const removeBowler = (id: string) => {
-    setBowling(bowling.filter(b => b.id !== id));
-  };
+  const removeBowler = useCallback((id: string) => {
+    setBowling((prev) => prev.filter((b) => b.id !== id));
+  }, []);
 
-  const addTeamABowler = () => {
-    setTeamABowling(prev => [...prev, { id: 'ta_' + Date.now().toString(), name: '', overs: '0', maidens: '0', runs: '0', wickets: '0', hattricks: '0', fiveWickets: '0' }]);
-  };
+  const addTeamABowler = useCallback(() => {
+    setTeamABowling((prev) => [...prev, { id: nextRowId('ta'), name: '', overs: '0', maidens: '0', runs: '0', wickets: '0', hattricks: '0', fiveWickets: '0' }]);
+  }, [nextRowId]);
 
-  const updateTeamABowler = (id: string, field: string, value: string) => {
-    setTeamABowling(prev => prev.map(b => b.id === id ? { ...b, [field]: value } : b));
-  };
+  const updateTeamABowler = useCallback((id: string, field: keyof UploadBowlerRow, value: string) => {
+    setTeamABowling((prev) => prev.map((b) => (b.id === id ? { ...b, [field]: value } : b)));
+  }, []);
 
-  const updateBowlerMilestone = (id: string, field: 'hattricks' | 'fiveWickets', value: string, isTeamA?: boolean) => {
-    if (isTeamA) {
-      updateTeamABowler(id, field, value);
-    } else {
-      updateBowler(id, field, value);
-    }
-  };
+  const removeTeamABowler = useCallback((id: string) => {
+    setTeamABowling((prev) => prev.filter((b) => b.id !== id));
+  }, []);
 
-  const removeTeamABowler = (id: string) => {
-    setTeamABowling(prev => prev.filter(b => b.id !== id));
-  };
+  const updateBowlerMilestone = useCallback(
+    (id: string, field: 'hattricks' | 'fiveWickets', value: string, isTeamA?: boolean) => {
+      if (isTeamA) {
+        updateTeamABowler(id, field, value);
+      } else {
+        updateBowler(id, field, value);
+      }
+    },
+    [updateBowler, updateTeamABowler]
+  );
 
-  const renderRightActions = (onDelete: () => void) => {
-    return (
-      <TouchableOpacity style={styles.deleteAction} onPress={onDelete}>
-        <TrashIcon color="#fff" />
-      </TouchableOpacity>
-    );
-  };
+  const onBlurPlayerMap = useCallback(
+    (val: string) => resolveMappedPlayerName(val, mappingLookup),
+    [mappingLookup]
+  );
 
-  const saveMatch = async () => {
-    if (!matchInfo.teamName) {
+  const resetFormState = useCallback(() => {
+    setMatchInfo({
+      date: new Date().toISOString().split('T')[0],
+      teamName: CSK_DEFAULT_TEAM_NAME,
+      opponentTeam: '',
+      venueName: '',
+      tournamentId: '',
+      matchType: 'T20',
+      overs: '20',
+      result: '',
+      mvp: '',
+    });
+    setTeamAId(cskTeamMaster.id);
+    setTeamBId(null);
+    setTeamALogo(cskTeamMaster.logo);
+    setTeamBLogo('');
+    setTeamAMasterId(CSK_DEFAULT_MASTER_ID);
+    setTeamBMasterId('');
+    setTeamACandidates([]);
+    setTeamBCandidates([]);
+    setTeamANeedsReview(false);
+    setTeamBNeedsReview(false);
+    setMatchMilestones(null);
+    setBatting(createInitialBatting());
+    setBowling(createInitialBowling());
+    setTeamBBatting([]);
+    setTeamABowling([]);
+    setExtrasAStr('0');
+    setExtrasBStr('0');
+    setSelectedImages([]);
+    setOcrConfidence(null);
+    setExtractionEngine(null);
+    setValidationWarnings([]);
+    setActiveTab(0);
+  }, [createInitialBatting, createInitialBowling, cskTeamMaster]);
+
+  const saveMatch = useCallback(async () => {
+    if (isSavingRef.current) return;
+
+    if (!matchInfo.teamName.trim()) {
       const valErr: AppErrorInfo = {
         title: 'Validation Error',
         message: 'Please enter your Team Name (Team 1) before saving the match.',
@@ -804,154 +749,26 @@ export default function ManualMatchEntry() {
 
     isSavingRef.current = true;
     setIsSaving(true);
-    const calcTeamAWickets = batting.filter(b => {
-      const s = (b.outStatus || '').toLowerCase();
-      return s && !['not out', 'not_out', 'dnb', 'did not bat'].includes(s);
-    }).length;
-    const calcTeamBWickets = teamBBatting.filter(b => {
-      const s = (b.outStatus || '').toLowerCase();
-      return s && !['not out', 'not_out', 'dnb', 'did not bat'].includes(s);
-    }).length;
 
-    const mappedTeam1Name = resolveMappedTeamName(
-      matchInfo.teamName || CSK_DEFAULT_TEAM_NAME,
-      teamMappingLookup
-    ) || CSK_DEFAULT_TEAM_NAME;
-    const mappedTeam2Name = resolveMappedTeamName(
-      matchInfo.opponentTeam || '',
-      teamMappingLookup
-    );
-    const finalResult = matchInfo.result?.trim() || `${mappedTeam1Name} vs ${mappedTeam2Name || 'Team 2'}`;
-    const resultMapped = replaceMappedNamesInText(
-      replaceMappedNamesInText(finalResult, teamMappingLookup),
-      mappingLookup
-    );
-
-    const payload = {
-      tournamentId: matchInfo.tournamentId || undefined,
-      matchInfo: {
-        ...matchInfo,
-        teamName: mappedTeam1Name,
-        opponentTeam: mappedTeam2Name,
-        tournamentId: matchInfo.tournamentId || undefined,
-        mvp: resolveMappedPlayerName(matchInfo.mvp || '', mappingLookup),
-        result: resultMapped,
-        teamAId,
-        teamBId,
-        teamAMasterId,
-        teamBMasterId,
-        teamALogo,
-        teamBLogo,
-        teamAScore: {
-          runs: batting.reduce((acc, b) => acc + (Number(b.runs) || 0), 0) + Number(extrasA || 0),
-          wickets: calcTeamAWickets,
-          overs: bowling.reduce((acc, b) => acc + (Number(b.overs) || 0), 0)
-        },
-        teamBScore: {
-          runs: teamBBatting.reduce((acc, b) => acc + (Number(b.runs) || 0), 0) + Number(extrasB || 0),
-          wickets: calcTeamBWickets,
-          overs: teamABowling.reduce((acc, b) => acc + (Number(b.overs) || 0), 0)
-        }
-      },
+    const payload = buildMatchSavePayload({
+      matchInfo,
+      batting,
+      teamBBatting,
+      bowling,
+      teamABowling,
+      extrasA,
+      extrasB,
       teamAId,
       teamBId,
-      myTeamBatting: (() => {
-        return batting.filter(b => b.name.trim() !== '').map(b => {
-          const r = Number(b.runs) || 0;
-          const balls = Number(b.balls) || 0;
-          let f50 = b.fastestFiftyBalls ? Number(b.fastestFiftyBalls) : null;
-          if ((!f50 || f50 <= 0) && r >= 50 && balls > 0) {
-            f50 = Math.min(balls, Math.max(1, Math.round((50 / r) * balls)));
-          }
-          let f100 = b.fastestHundredBalls ? Number(b.fastestHundredBalls) : null;
-          if ((!f100 || f100 <= 0) && r >= 100 && balls > 0) {
-            f100 = Math.min(balls, Math.max(1, Math.round((100 / r) * balls)));
-          }
-          return {
-            ...b,
-            name: resolveMappedPlayerName(b.name, mappingLookup),
-            dismissalText: replaceMappedNamesInText(b.dismissalText || '', mappingLookup),
-            dismissalType: b.dismissalType || '',
-            fielder: resolveMappedPlayerName(b.fielder || '', mappingLookup),
-            bowler: resolveMappedPlayerName(b.bowler || '', mappingLookup),
-            fastestFiftyBalls: f50 ? String(f50) : '',
-            fastestHundredBalls: f100 ? String(f100) : ''
-          };
-        });
-      })(),
-      myTeamBowling: bowling.filter(b => b.name.trim() !== '').map(b => ({
-        ...b,
-        name: resolveMappedPlayerName(b.name, mappingLookup),
-        fiveWickets: Number(b.fiveWickets) || (Number(b.wickets) >= 5 ? 1 : 0),
-        hattricks: Number(b.hattricks) || 0,
-      })),
-      teamABatting: (() => {
-        return batting.filter(b => b.name.trim() !== '').map(b => {
-          const r = Number(b.runs) || 0;
-          const balls = Number(b.balls) || 0;
-          let f50 = b.fastestFiftyBalls ? Number(b.fastestFiftyBalls) : null;
-          if ((!f50 || f50 <= 0) && r >= 50 && balls > 0) {
-            f50 = Math.min(balls, Math.max(1, Math.round((50 / r) * balls)));
-          }
-          let f100 = b.fastestHundredBalls ? Number(b.fastestHundredBalls) : null;
-          if ((!f100 || f100 <= 0) && r >= 100 && balls > 0) {
-            f100 = Math.min(balls, Math.max(1, Math.round((100 / r) * balls)));
-          }
-          return {
-            ...b,
-            name: resolveMappedPlayerName(b.name, mappingLookup),
-            dismissalText: replaceMappedNamesInText(b.dismissalText || '', mappingLookup),
-            dismissalType: b.dismissalType || '',
-            fielder: resolveMappedPlayerName(b.fielder || '', mappingLookup),
-            bowler: resolveMappedPlayerName(b.bowler || '', mappingLookup),
-            fastestFiftyBalls: f50 ? String(f50) : '',
-            fastestHundredBalls: f100 ? String(f100) : ''
-          };
-        });
-      })(),
-      teamBBowling: bowling.filter(b => b.name.trim() !== '').map(b => ({
-        ...b,
-        name: resolveMappedPlayerName(b.name, mappingLookup),
-        fiveWickets: Number(b.fiveWickets) || (Number(b.wickets) >= 5 ? 1 : 0),
-        hattricks: Number(b.hattricks) || 0,
-      })),
-      teamBBatting: (() => {
-        return teamBBatting.filter(b => b.name.trim() !== '').map(b => {
-          const r = Number(b.runs) || 0;
-          const balls = Number(b.balls) || 0;
-          let f50 = b.fastestFiftyBalls ? Number(b.fastestFiftyBalls) : null;
-          if ((!f50 || f50 <= 0) && r >= 50 && balls > 0) {
-            f50 = Math.min(balls, Math.max(1, Math.round((50 / r) * balls)));
-          }
-          let f100 = b.fastestHundredBalls ? Number(b.fastestHundredBalls) : null;
-          if ((!f100 || f100 <= 0) && r >= 100 && balls > 0) {
-            f100 = Math.min(balls, Math.max(1, Math.round((100 / r) * balls)));
-          }
-          return {
-            ...b,
-            name: resolveMappedPlayerName(b.name, mappingLookup),
-            dismissalText: replaceMappedNamesInText(b.dismissalText || '', mappingLookup),
-            dismissalType: b.dismissalType || '',
-            fielder: resolveMappedPlayerName(b.fielder || '', mappingLookup),
-            bowler: resolveMappedPlayerName(b.bowler || '', mappingLookup),
-            fastestFiftyBalls: f50 ? String(f50) : '',
-            fastestHundredBalls: f100 ? String(f100) : ''
-          };
-        });
-      })(),
-      teamABowling: teamABowling.filter(b => b.name.trim() !== '').map(b => ({
-        ...b,
-        name: resolveMappedPlayerName(b.name, mappingLookup),
-        fiveWickets: Number(b.fiveWickets) || (Number(b.wickets) >= 5 ? 1 : 0),
-        hattricks: Number(b.hattricks) || 0,
-      })),
-      extrasA: { total: extrasA },
-      extrasB: { total: extrasB },
-      forceNew: true
-    };
+      teamAMasterId,
+      teamBMasterId,
+      teamALogo,
+      teamBLogo,
+      mappingLookup,
+      teamMappingLookup,
+    });
 
     try {
-      // Try /matches/save (with fallback to /manual-match/save ONLY if 404 Not Found)
       let response;
       try {
         response = await api.post('/matches/save', payload);
@@ -963,46 +780,14 @@ export default function ManualMatchEntry() {
         }
       }
 
-      if (response.data.success) {
+      if (response.data?.success) {
+        await clientCache.invalidateStatsCaches();
+        resetFormState();
         Alert.alert('Success', 'Match saved successfully! Career statistics and team records updated.', [
           {
             text: 'OK',
-            onPress: () => {
-              setMatchInfo({
-                date: new Date().toISOString().split('T')[0],
-                teamName: CSK_DEFAULT_TEAM_NAME,
-                opponentTeam: '',
-                venueName: '',
-                tournamentId: '',
-                matchType: 'T20',
-                overs: '20',
-                result: '',
-                mvp: '',
-              });
-              setTeamAId(cskTeamMaster.id);
-              setTeamBId(null);
-              setTeamALogo(cskTeamMaster.logo);
-              setTeamBLogo('');
-              setTeamAMasterId(CSK_DEFAULT_MASTER_ID);
-              setTeamBMasterId('');
-              setTeamACandidates([]);
-              setTeamBCandidates([]);
-              setTeamANeedsReview(false);
-              setTeamBNeedsReview(false);
-              setBatting(initialBatting());
-              setBowling(initialBowling());
-              setTeamBBatting([]);
-              setTeamABowling([]);
-              setExtrasA(0);
-              setExtrasB(0);
-              setSelectedImages([]);
-              setOcrConfidence(null);
-              setExtractionEngine(null);
-              setValidationWarnings([]);
-              setActiveTab(0);
-              router.push('/(drawer)/(tabs)');
-            }
-          }
+            onPress: () => router.push('/(drawer)/(tabs)'),
+          },
         ]);
       }
     } catch (err: any) {
@@ -1011,13 +796,34 @@ export default function ManualMatchEntry() {
       setActiveError(parsed);
       setShowErrorModal(true);
     } finally {
-      setIsSaving(false);
       isSavingRef.current = false;
+      setIsSaving(false);
     }
-  };
+  }, [
+    batting,
+    bowling,
+    extrasA,
+    extrasB,
+    mappingLookup,
+    matchInfo,
+    resetFormState,
+    router,
+    teamABowling,
+    teamAId,
+    teamALogo,
+    teamAMasterId,
+    teamBBatting,
+    teamBId,
+    teamBLogo,
+    teamBMasterId,
+    teamMappingLookup,
+  ]);
 
   return (
-    <KeyboardAvoidingView style={[styles.container, { backgroundColor: colors.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
       {/* Tab Navigation */}
       <View style={[styles.tabBar, { borderBottomColor: colors.border }]}>
         {TABS.map((tab, idx) => (
@@ -1077,7 +883,7 @@ export default function ManualMatchEntry() {
         </View>
       )}
 
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         {/* Tab 0: Scan Scorecard */}
         {activeTab === 0 && (
           <View style={styles.tabContent}>
@@ -1546,118 +1352,17 @@ export default function ManualMatchEntry() {
                 </View>
 
                 {batting.length === 0 ? (
-                  <Text style={[styles.emptyText, { color: colors.textMuted }]}>No batsmen added. Tap "+ Add Batsman" to begin.</Text>
+                  <Text style={[styles.emptyText, { color: colors.textMuted }]}>No batsmen added. Tap &quot;+ Add&quot; to begin.</Text>
                 ) : (
-                  batting.map((b, idx) => (
-                    <Swipeable key={b.id} renderRightActions={() => renderRightActions(() => removeBatsman(b.id))}>
-                      <Card style={styles.rowCard}>
-                        <View style={styles.rowInputs}>
-                          <View style={[styles.inputGroup, { flex: 2, zIndex: 10 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>Player Name</Text>
-                            <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateBatsman(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>Status</Text>
-                            <TextInput style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.outStatus} onChangeText={t => updateBatsman(b.id, 'outStatus', t)} placeholder="out/not_out/DNB" placeholderTextColor={colors.textMuted} />
-                          </View>
-                        </View>
-                        <View style={styles.rowInputs}>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>R</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.runs} onChangeText={t => updateBatsman(b.id, 'runs', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>B</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.balls} onChangeText={t => updateBatsman(b.id, 'balls', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>4s</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.fours} onChangeText={t => updateBatsman(b.id, 'fours', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>6s</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.sixes} onChangeText={t => updateBatsman(b.id, 'sixes', t)} keyboardType="numeric" />
-                          </View>
-                        </View>
-                        {Number(b.runs) >= 50 && (
-                          <View style={[styles.milestoneCardBox, { backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.04)', borderColor: colors.primary + '50', marginTop: 10 }]}>
-                            <View style={{ flex: 1 }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.primary }}>
-                                  ⚡ 50 Reached In (Fastest 50 Record)?
-                                </Text>
-                                <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                                  (Optional)
-                                </Text>
-                              </View>
-                              <View style={styles.inlineInputGroup}>
-                                <TextInput
-                                  style={[styles.milestoneInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.primary + '60' }]}
-                                  value={b.fastestFiftyBalls || ''}
-                                  onChangeText={t => updateBatsman(b.id, 'fastestFiftyBalls', t)}
-                                  placeholder={Number(b.balls) > 0 ? `e.g. ${b.balls}` : "e.g. 15"}
-                                  placeholderTextColor={colors.textMuted}
-                                  keyboardType="numeric"
-                                />
-                                <View style={[styles.inlineInputBadge, { backgroundColor: colors.primary + '25' }]}>
-                                  <Text style={{ color: colors.primary, fontWeight: '900', fontSize: 11 }}>BALLS</Text>
-                                </View>
-                              </View>
-                            </View>
-
-                            {Number(b.runs) >= 100 && (
-                              <View style={{ flex: 1, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                                  <Text style={{ fontSize: 12, fontWeight: '800', color: '#10B981' }}>
-                                    💯 100 Reached In (Fastest 100 Record)?
-                                  </Text>
-                                  <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                                    (Optional)
-                                  </Text>
-                                </View>
-                                <View style={styles.inlineInputGroup}>
-                                  <TextInput
-                                    style={[styles.milestoneInput, { backgroundColor: colors.surface, color: colors.text, borderColor: '#10B98160' }]}
-                                    value={b.fastestHundredBalls || ''}
-                                    onChangeText={t => updateBatsman(b.id, 'fastestHundredBalls', t)}
-                                    placeholder={Number(b.balls) > 0 ? `e.g. ${b.balls}` : "e.g. 35"}
-                                    placeholderTextColor={colors.textMuted}
-                                    keyboardType="numeric"
-                                  />
-                                  <View style={[styles.inlineInputBadge, { backgroundColor: '#10B98125' }]}>
-                                    <Text style={{ color: '#10B981', fontWeight: '900', fontSize: 11 }}>BALLS</Text>
-                                  </View>
-                                </View>
-                              </View>
-                            )}
-                          </View>
-                        )}
-                        <View style={{ marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
-                          <Text style={[styles.label, { color: colors.textMuted, fontSize: 11 }]}>
-                            Dismissal / How Out (Optional)
-                          </Text>
-                          <TextInput
-                            style={[
-                              styles.input,
-                              {
-                                height: 42,
-                                paddingVertical: 8,
-                                paddingHorizontal: 12,
-                                fontSize: 13,
-                                backgroundColor: colors.surface,
-                                color: colors.text,
-                                borderColor: colors.border,
-                                textAlignVertical: 'center',
-                              }
-                            ]}
-                            value={b.dismissalText || ''}
-                            onChangeText={t => updateBatsman(b.id, 'dismissalText', t)}
-                            placeholder="e.g. c Warner b Starc"
-                            placeholderTextColor={colors.textMuted}
-                          />
-                        </View>
-                      </Card>
-                    </Swipeable>
+                  batting.map((b) => (
+                    <BatterRowCard
+                      key={b.id}
+                      batter={b}
+                      players={dbPlayers}
+                      onBlurTransform={onBlurPlayerMap}
+                      onUpdate={updateBatsman}
+                      onRemove={removeBatsman}
+                    />
                   ))
                 )}
 
@@ -1665,8 +1370,8 @@ export default function ManualMatchEntry() {
                   <Text style={[styles.label, { color: colors.textMuted }]}>Extras (Innings 1: Wides, No Balls, Byes)</Text>
                   <TextInput
                     style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]}
-                    value={String(extrasA || 0)}
-                    onChangeText={t => setExtrasA(Number(t) || 0)}
+                    value={extrasAStr}
+                    onChangeText={setExtrasAStr}
                     keyboardType="numeric"
                   />
                 </View>
@@ -1685,120 +1390,20 @@ export default function ManualMatchEntry() {
                 {teamBBatting.length === 0 ? (
                   <View style={{ padding: 16, backgroundColor: colors.surfaceLighter, borderRadius: 8, marginVertical: 8, alignItems: 'center' }}>
                     <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center' }}>
-                      No batsmen recorded for Innings 2 yet. Tap "+ Add Batsman" above to add players.
+                      No batsmen recorded for Innings 2 yet. Tap &quot;+ Add Batsman&quot; above to add players.
                     </Text>
                   </View>
                 ) : (
-                  teamBBatting.map((b, idx) => (
-                    <Swipeable key={b.id} renderRightActions={() => renderRightActions(() => removeTeamBBatsman(b.id))}>
-                      <Card style={styles.rowCard}>
-                        <View style={styles.rowInputs}>
-                          <View style={[styles.inputGroup, { flex: 2, zIndex: 10 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>Player Name</Text>
-                            <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateTeamBBatsman(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>Status</Text>
-                            <TextInput style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.outStatus} onChangeText={t => updateTeamBBatsman(b.id, 'outStatus', t)} placeholder="out/not_out/DNB" placeholderTextColor={colors.textMuted} />
-                          </View>
-                        </View>
-                        <View style={styles.rowInputs}>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>R</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.runs} onChangeText={t => updateTeamBBatsman(b.id, 'runs', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>B</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.balls} onChangeText={t => updateTeamBBatsman(b.id, 'balls', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>4s</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.fours} onChangeText={t => updateTeamBBatsman(b.id, 'fours', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>6s</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.sixes} onChangeText={t => updateTeamBBatsman(b.id, 'sixes', t)} keyboardType="numeric" />
-                          </View>
-                        </View>
-                        {Number(b.runs) >= 50 && (
-                          <View style={[styles.milestoneCardBox, { backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.04)', borderColor: colors.primary + '50', marginTop: 10 }]}>
-                            <View style={{ flex: 1 }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.primary }}>
-                                  ⚡ 50 Reached In (Fastest 50 Record)?
-                                </Text>
-                                <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                                  (Optional)
-                                </Text>
-                              </View>
-                              <View style={styles.inlineInputGroup}>
-                                <TextInput
-                                  style={[styles.milestoneInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.primary + '60' }]}
-                                  value={b.fastestFiftyBalls || ''}
-                                  onChangeText={t => updateTeamBBatsman(b.id, 'fastestFiftyBalls', t)}
-                                  placeholder={Number(b.balls) > 0 ? `e.g. ${b.balls}` : "e.g. 15"}
-                                  placeholderTextColor={colors.textMuted}
-                                  keyboardType="numeric"
-                                />
-                                <View style={[styles.inlineInputBadge, { backgroundColor: colors.primary + '25' }]}>
-                                  <Text style={{ color: colors.primary, fontWeight: '900', fontSize: 11 }}>BALLS</Text>
-                                </View>
-                              </View>
-                            </View>
-
-                            {Number(b.runs) >= 100 && (
-                              <View style={{ flex: 1, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                                  <Text style={{ fontSize: 12, fontWeight: '800', color: '#10B981' }}>
-                                    💯 100 Reached In (Fastest 100 Record)?
-                                  </Text>
-                                  <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                                    (Optional)
-                                  </Text>
-                                </View>
-                                <View style={styles.inlineInputGroup}>
-                                  <TextInput
-                                    style={[styles.milestoneInput, { backgroundColor: colors.surface, color: colors.text, borderColor: '#10B98160' }]}
-                                    value={b.fastestHundredBalls || ''}
-                                    onChangeText={t => updateTeamBBatsman(b.id, 'fastestHundredBalls', t)}
-                                    placeholder={Number(b.balls) > 0 ? `e.g. ${b.balls}` : "e.g. 35"}
-                                    placeholderTextColor={colors.textMuted}
-                                    keyboardType="numeric"
-                                  />
-                                  <View style={[styles.inlineInputBadge, { backgroundColor: '#10B98125' }]}>
-                                    <Text style={{ color: '#10B981', fontWeight: '900', fontSize: 11 }}>BALLS</Text>
-                                  </View>
-                                </View>
-                              </View>
-                            )}
-                          </View>
-                        )}
-                        <View style={{ marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
-                          <Text style={[styles.label, { color: colors.textMuted, fontSize: 11 }]}>
-                            Dismissal / Catch Details (e.g. c S Gill b J Bumrah)
-                          </Text>
-                          <TextInput
-                            style={[
-                              styles.input,
-                              {
-                                height: 42,
-                                paddingVertical: 8,
-                                paddingHorizontal: 12,
-                                fontSize: 13,
-                                backgroundColor: colors.surface,
-                                color: colors.text,
-                                borderColor: colors.border,
-                                textAlignVertical: 'center',
-                              }
-                            ]}
-                            value={b.dismissalText || ''}
-                            onChangeText={t => updateTeamBBatsman(b.id, 'dismissalText', t)}
-                            placeholder="e.g. c S Gill b J Bumrah (for catch stats)"
-                            placeholderTextColor={colors.textMuted}
-                          />
-                        </View>
-                      </Card>
-                    </Swipeable>
+                  teamBBatting.map((b) => (
+                    <BatterRowCard
+                      key={b.id}
+                      batter={b}
+                      players={dbPlayers}
+                      onBlurTransform={onBlurPlayerMap}
+                      onUpdate={updateTeamBBatsman}
+                      onRemove={removeTeamBBatsman}
+                      dismissalPlaceholder="e.g. c S Gill b J Bumrah (for catch stats)"
+                    />
                   ))
                 )}
 
@@ -1806,8 +1411,8 @@ export default function ManualMatchEntry() {
                   <Text style={[styles.label, { color: colors.textMuted }]}>Extras (Innings 2: Wides, No Balls, Byes)</Text>
                   <TextInput
                     style={[styles.input, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]}
-                    value={String(extrasB || 0)}
-                    onChangeText={t => setExtrasB(Number(t) || 0)}
+                    value={extrasBStr}
+                    onChangeText={setExtrasBStr}
                     keyboardType="numeric"
                   />
                 </View>
@@ -1888,35 +1493,17 @@ export default function ManualMatchEntry() {
                 </View>
 
                 {bowling.length === 0 ? (
-                  <Text style={[styles.emptyText, { color: colors.textMuted }]}>No bowlers added. Tap "+ Add Bowler" to begin.</Text>
+                  <Text style={[styles.emptyText, { color: colors.textMuted }]}>No bowlers added. Tap &quot;+ Add Bowler&quot; to begin.</Text>
                 ) : (
-                  bowling.map((b, idx) => (
-                    <Swipeable key={b.id} renderRightActions={() => renderRightActions(() => removeBowler(b.id))}>
-                      <Card style={styles.rowCard}>
-                        <View style={[styles.inputGroup, { zIndex: 10 }]}>
-                          <Text style={[styles.label, { color: colors.textMuted }]}>Bowler Name</Text>
-                          <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateBowler(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
-                        </View>
-                        <View style={styles.rowInputs}>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>O</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.overs} onChangeText={t => updateBowler(b.id, 'overs', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>M</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.maidens} onChangeText={t => updateBowler(b.id, 'maidens', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>R</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.runs} onChangeText={t => updateBowler(b.id, 'runs', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>W</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.wickets} onChangeText={t => updateBowler(b.id, 'wickets', t)} keyboardType="numeric" />
-                          </View>
-                        </View>
-                      </Card>
-                    </Swipeable>
+                  bowling.map((b) => (
+                    <BowlerRowCard
+                      key={b.id}
+                      bowler={b}
+                      players={dbPlayers}
+                      onBlurTransform={onBlurPlayerMap}
+                      onUpdate={updateBowler}
+                      onRemove={removeBowler}
+                    />
                   ))
                 )}
               </>
@@ -1949,37 +1536,19 @@ export default function ManualMatchEntry() {
                 {teamABowling.length === 0 ? (
                   <View style={{ padding: 16, backgroundColor: colors.surfaceLighter, borderRadius: 8, marginVertical: 8, alignItems: 'center' }}>
                     <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center' }}>
-                      No bowlers recorded for Innings 2 yet. Tap "+ Add Bowler" above to add bowlers.
+                      No bowlers recorded for Innings 2 yet. Tap &quot;+ Add&quot; above to add bowlers.
                     </Text>
                   </View>
                 ) : (
-                  teamABowling.map((b, idx) => (
-                    <Swipeable key={b.id} renderRightActions={() => renderRightActions(() => removeTeamABowler(b.id))}>
-                      <Card style={styles.rowCard}>
-                        <View style={[styles.inputGroup, { zIndex: 10 }]}>
-                          <Text style={[styles.label, { color: colors.textMuted }]}>Bowler Name</Text>
-                          <PlayerAutocomplete value={b.name} onChangeText={(t: string) => updateTeamABowler(b.id, 'name', t)} onBlurTransform={(val: string) => resolveMappedPlayerName(val, mappingLookup)} players={dbPlayers} colors={colors} styles={styles} />
-                        </View>
-                        <View style={styles.rowInputs}>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>O</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.overs} onChangeText={t => updateTeamABowler(b.id, 'overs', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>M</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.maidens} onChangeText={t => updateTeamABowler(b.id, 'maidens', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>R</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.runs} onChangeText={t => updateTeamABowler(b.id, 'runs', t)} keyboardType="numeric" />
-                          </View>
-                          <View style={[styles.inputGroup, { flex: 1 }]}>
-                            <Text style={[styles.label, { color: colors.textMuted }]}>W</Text>
-                            <TextInput style={[styles.input, styles.numberInput, { backgroundColor: colors.surface, color: colors.text, borderColor: colors.border }]} value={b.wickets} onChangeText={t => updateTeamABowler(b.id, 'wickets', t)} keyboardType="numeric" />
-                          </View>
-                        </View>
-                      </Card>
-                    </Swipeable>
+                  teamABowling.map((b) => (
+                    <BowlerRowCard
+                      key={b.id}
+                      bowler={b}
+                      players={dbPlayers}
+                      onBlurTransform={onBlurPlayerMap}
+                      onUpdate={updateTeamABowler}
+                      onRemove={removeTeamABowler}
+                    />
                   ))
                 )}
               </>
@@ -2219,7 +1788,7 @@ export default function ManualMatchEntry() {
                                 {bw.name} - {bw.wickets} Wickets
                               </Text>
                               <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
-                                {bw.team ? `${bw.team} • ` : ''}{bw.runsConceded ?? bw.runs ?? 0} runs ({bw.overs} ov)
+                                {bw.team ? `${bw.team} • ` : ''}{bw.runs ?? 0} runs ({bw.overs} ov)
                               </Text>
                             </View>
                             <View style={[styles.pillBadge, { backgroundColor: isFiveW ? '#f59e0b' : '#10b981' }]}>
@@ -2377,164 +1946,38 @@ export default function ManualMatchEntry() {
         )}
       </ScrollView>
 
-      {/* Missing Fields Modal - prompts ONLY for fields not found in the scorecard */}
-      <Modal
+      <MissingFieldsModal
         visible={missingFieldsModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setMissingFieldsModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalCard, { backgroundColor: colors.surface || '#1e1e1e', borderColor: colors.border }]}>
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>
-                  📝 Enter Missing Details
-                </Text>
-                <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
-                  Scorecard scanned! Only {missingFields.length} field{missingFields.length > 1 ? 's were' : ' was'} not found on the image:
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setMissingFieldsModalVisible(false)}
-                style={styles.closeBtn}
-              >
-                <Text style={{ color: colors.textMuted, fontSize: 18, fontWeight: '700' }}>✕</Text>
-              </TouchableOpacity>
-            </View>
+        missingFields={missingFields}
+        onChangeField={handleUpdateMissingField}
+        onClose={() => setMissingFieldsModalVisible(false)}
+        onEditInTabs={() => {
+          setMissingFieldsModalVisible(false);
+          setActiveTab(1);
+        }}
+        onConfirm={handleConfirmMissingFields}
+      />
 
-            <ScrollView style={{ maxHeight: 380, marginVertical: 12 }}>
-              {missingFields.map((field, idx) => (
-                <View key={field.key} style={styles.missingFieldRow}>
-                  <View style={styles.missingBadgeRow}>
-                    <Text style={[styles.missingFieldBadge, { backgroundColor: colors.primary + '25', color: colors.primary }]}>
-                      MISSING #{idx + 1}
-                    </Text>
-                    <Text style={[styles.missingFieldLabel, { color: colors.text }]}>
-                      {field.label}
-                    </Text>
-                  </View>
-                  {field.key === 'venueName' && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8, marginTop: 4 }}>
-                      {POPULAR_STADIUM_CHIPS.map((chip) => {
-                        const isSelected = field.value === chip.fullName;
-                        return (
-                          <TouchableOpacity
-                            key={chip.shortName}
-                            style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 4,
-                              backgroundColor: isSelected ? colors.primary + '25' : colors.surfaceLighter,
-                              borderColor: isSelected ? colors.primary : colors.border,
-                              borderWidth: 1,
-                              borderRadius: 12,
-                              marginRight: 6,
-                            }}
-                            onPress={() => handleUpdateMissingField(field.key, chip.fullName)}
-                          >
-                            <Text style={{ fontSize: 11, fontWeight: isSelected ? '700' : '500', color: isSelected ? colors.primary : colors.text }}>
-                              {isSelected ? '✓ ' : ''}{chip.shortName}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </ScrollView>
-                  )}
-                  <TextInput
-                    style={[styles.missingInput, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
-                    placeholder={field.placeholder}
-                    placeholderTextColor={colors.textMuted}
-                    value={field.value}
-                    onChangeText={(val) => handleUpdateMissingField(field.key, val)}
-                    autoCapitalize={field.key === 'teamName' || field.key === 'opponentTeam' || field.key === 'venueName' ? 'words' : 'none'}
-                    keyboardType={field.key === 'overs' ? 'numeric' : 'default'}
-                  />
-                </View>
-              ))}
-            </ScrollView>
-
-            <View style={styles.modalActionsRow}>
-              <TouchableOpacity
-                style={[styles.skipBtn, { borderColor: colors.border }]}
-                onPress={() => {
-                  setMissingFieldsModalVisible(false);
-                  setActiveTab(1);
-                }}
-              >
-                <Text style={[styles.skipBtnText, { color: colors.textMuted }]}>Edit in Tabs</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.confirmBtn, { backgroundColor: colors.primary }]}
-                onPress={handleConfirmMissingFields}
-              >
-                <Text style={styles.confirmBtnText}>Save & Proceed to Review ➔</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Detailed Diagnostics & Error Modal */}
       <ErrorAlertModal
         visible={showErrorModal}
         error={activeError}
         onClose={() => setShowErrorModal(false)}
       />
 
-      {/* WCC2 / Custom Player Name Auto-Mapping Modal */}
       <NameMappingModal
         visible={mappingModalVisible}
         onClose={() => setMappingModalVisible(false)}
         onMappingsUpdated={(updated) => setNameMappings(updated)}
       />
 
-      {/* Quick Create Tournament Modal */}
-      <Modal
+      <QuickTournamentModal
         visible={quickTourneyModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setQuickTourneyModalVisible(false)}
-      >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: colors.surface, borderRadius: 16, padding: 18, borderWidth: 1, borderColor: colors.border }}>
-            <Text style={{ color: colors.text, fontSize: 17, fontWeight: '900', marginBottom: 6 }}>
-              🏆 Create Tournament
-            </Text>
-            <Text style={{ color: colors.textMuted, fontSize: 12, marginBottom: 14 }}>
-              Tournament create hote hi ye match uski Points Table aur Orange/Purple Cap me count hoga.
-            </Text>
-            <TextInput
-              style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border, marginBottom: 14 }]}
-              placeholder="e.g. IPL 2026, World Cup 2026"
-              placeholderTextColor={colors.textMuted}
-              value={newTourneyName}
-              onChangeText={setNewTourneyName}
-            />
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity
-                style={{ flex: 1, height: 42, borderRadius: 10, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center' }}
-                onPress={() => setQuickTourneyModalVisible(false)}
-              >
-                <Text style={{ color: colors.textMuted, fontWeight: '700' }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{ flex: 1, height: 42, borderRadius: 10, backgroundColor: colors.primary, justifyContent: 'center', alignItems: 'center' }}
-                onPress={handleQuickCreateTournament}
-                disabled={isCreatingTourney}
-              >
-                {isCreatingTourney ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={{ color: '#fff', fontWeight: '800' }}>Create & Link</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        name={newTourneyName}
+        isSubmitting={isCreatingTourney}
+        onChangeName={setNewTourneyName}
+        onCancel={() => setQuickTourneyModalVisible(false)}
+        onCreate={handleQuickCreateTournament}
+      />
     </KeyboardAvoidingView>
   );
 }

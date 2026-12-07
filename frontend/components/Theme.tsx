@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect } from 'react';
+import React, { createContext, useContext } from 'react';
 import { useSettingsStore } from '../store/settingsStore';
 
 export const COLORS = {
@@ -58,11 +58,6 @@ const ThemeContext = createContext<ThemeContextProps | undefined>(undefined);
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const isDarkMode = useSettingsStore((state) => state.isDarkMode);
   const toggleTheme = useSettingsStore((state) => state.toggleTheme);
-  const loadSettings = useSettingsStore((state) => state.loadSettings);
-
-  useEffect(() => {
-    loadSettings();
-  }, []);
 
   const setTheme = (isDark: boolean) => {
     if (isDark !== isDarkMode) {

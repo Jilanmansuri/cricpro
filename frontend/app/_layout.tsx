@@ -6,6 +6,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { ThemeProvider, useTheme } from '../components/Theme';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { prewarmBackend } from '../services/api';
+import { SyncManager } from '../services/SyncManager';
 import * as Updates from 'expo-updates';
 import * as SplashScreen from 'expo-splash-screen';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -46,10 +47,13 @@ const NavigationLayout = () => {
       prewarmBackend();
     }, 2.5 * 60 * 1000);
 
-    // Also wake up immediately when app returns from background to foreground
+    // Also wake up and flush pending offline matches when app returns to foreground
     const subscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
         prewarmBackend();
+        if (useAuthStore.getState().isAuthenticated) {
+          SyncManager.syncPendingMatches().catch(() => {});
+        }
       }
     });
 
@@ -76,8 +80,9 @@ const NavigationLayout = () => {
         router.replace('/(auth)/login');
       }
     } else {
-      // Authenticated user: navigate to main drawer/tabs if currently in auth screen
-      if (inAuthGroup) {
+      SyncManager.syncPendingMatches().catch(() => {});
+      // Authenticated user: navigate to main drawer/tabs if on auth screen (except optional profile-setup)
+      if (inAuthGroup && segments[1] !== 'profile-setup') {
         router.replace('/(drawer)/(tabs)');
       }
     }

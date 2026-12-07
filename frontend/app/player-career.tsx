@@ -1,12 +1,10 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  ActivityIndicator,
   TouchableOpacity,
-  Dimensions,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../components/Theme';
@@ -15,6 +13,8 @@ import { Card } from '../components/Card';
 import { LineChart } from '../components/Charts';
 import TeamLogo from '../components/TeamLogo';
 import { clientCache } from '../services/cache';
+import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
+import { addCricketOvers, toBalls } from '../utils/cricketStats';
 
 type FormatFilter = 'ALL' | 'T20' | 'ODI';
 
@@ -29,16 +29,18 @@ interface AchievementBadge {
 }
 
 export default function PlayerCareerScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const playerId = Array.isArray(params.id) ? params.id[0] : params.id;
   const router = useRouter();
   const { colors, isDarkMode } = useTheme();
 
-  const cachedCareer = id ? clientCache.get<any>(`player_career_${id}`, true) : null;
-  const cachedHistory = id ? clientCache.get<any[]>(`player_history_${id}`, true) : null;
+  const cachedCareer = playerId ? clientCache.get<any>(`player_career_${playerId}`, true) : null;
+  const cachedHistory = playerId ? clientCache.get<any[]>(`player_history_${playerId}`, true) : null;
 
   const [playerData, setPlayerData] = useState<any>(cachedCareer || null);
   const [history, setHistory] = useState<any[]>(cachedHistory || []);
-  const [isLoading, setIsLoading] = useState(!cachedCareer);
+  const [isLoading, setIsLoading] = useState(Boolean(playerId && !cachedCareer));
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedFormat, setSelectedFormat] = useState<FormatFilter>('ALL');
   const [milestonesCategory, setMilestonesCategory] = useState<'batting' | 'bowling'>(() => {
     const batRuns = cachedCareer?.career?.batting?.runs || 0;
@@ -46,74 +48,95 @@ export default function PlayerCareerScreen() {
     return bowlWkts > 5 && batRuns < 20 ? 'bowling' : 'batting';
   });
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      const careerKey = `player_career_${id}`;
-      const historyKey = `player_history_${id}`;
+  const requestSeqRef = useRef(0);
 
-      // 1. Check synchronous RAM first
-      let cCareer = clientCache.get<any>(careerKey, true);
-      let cHistory = clientCache.get<any[]>(historyKey, true);
+  const fetchProfile = useCallback(async () => {
+    if (!playerId) {
+      setIsLoading(false);
+      setErrorMsg('No player identifier provided.');
+      return;
+    }
 
-      // 2. If missing from RAM, check phone disk storage (AsyncStorage)
-      if (!cCareer || !cHistory) {
-        const [diskCareer, diskHistory] = await Promise.all([
-          cCareer ? Promise.resolve(cCareer) : clientCache.getAsync<any>(careerKey, true),
-          cHistory ? Promise.resolve(cHistory) : clientCache.getAsync<any[]>(historyKey, true),
-        ]);
-        if (diskCareer) cCareer = diskCareer;
-        if (diskHistory) cHistory = diskHistory;
+    const seq = ++requestSeqRef.current;
+    const careerKey = `player_career_${playerId}`;
+    const historyKey = `player_history_${playerId}`;
+
+    let cCareer = clientCache.get<any>(careerKey, true);
+    let cHistory = clientCache.get<any[]>(historyKey, true);
+
+    if (!cCareer || !cHistory) {
+      const [diskCareer, diskHistory] = await Promise.all([
+        cCareer ? Promise.resolve(cCareer) : clientCache.getAsync<any>(careerKey, true),
+        cHistory ? Promise.resolve(cHistory) : clientCache.getAsync<any[]>(historyKey, true),
+      ]);
+      if (seq !== requestSeqRef.current) return;
+      if (diskCareer) cCareer = diskCareer;
+      if (diskHistory) cHistory = diskHistory;
+    }
+
+    if (cCareer) {
+      setPlayerData(cCareer);
+      const batRuns = cCareer?.career?.batting?.runs || 0;
+      const bowlWkts = cCareer?.career?.bowling?.wickets || 0;
+      if (bowlWkts > 5 && batRuns < 20) {
+        setMilestonesCategory('bowling');
       }
+    }
+    if (cHistory) {
+      setHistory(cHistory);
+    }
 
-      if (cCareer) {
-        setPlayerData(cCareer);
-        const batRuns = cCareer?.career?.batting?.runs || 0;
-        const bowlWkts = cCareer?.career?.bowling?.wickets || 0;
+    if (cCareer || cHistory) {
+      setIsLoading(false);
+    } else {
+      setIsLoading(true);
+    }
+    setErrorMsg(null);
+
+    try {
+      const [careerRes, historyRes] = await Promise.all([
+        getPlayerCareer(playerId),
+        getPlayerHistory(playerId),
+      ]);
+      if (seq !== requestSeqRef.current) return;
+
+      if (careerRes.success) {
+        setPlayerData(careerRes.data);
+        clientCache.set(careerKey, careerRes.data);
+        const batRuns = careerRes.data?.career?.batting?.runs || 0;
+        const bowlWkts = careerRes.data?.career?.bowling?.wickets || 0;
         if (bowlWkts > 5 && batRuns < 20) {
           setMilestonesCategory('bowling');
         }
       }
-      if (cHistory) {
-        setHistory(cHistory);
+      if (historyRes.success) {
+        setHistory(historyRes.data);
+        clientCache.set(historyKey, historyRes.data);
       }
-
-      if (cCareer || cHistory) {
-        setIsLoading(false);
-      } else {
-        setIsLoading(true);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      if (!cCareer) {
+        setErrorMsg(err?.response?.data?.message || 'Failed to load player profile.');
       }
-
-      // 3. Trigger network fetch in background to sync newest stats & update phone storage
-      try {
-        const [careerRes, historyRes] = await Promise.all([
-          getPlayerCareer(id),
-          getPlayerHistory(id),
-        ]);
-
-        if (careerRes.success) {
-          setPlayerData(careerRes.data);
-          clientCache.set(careerKey, careerRes.data);
-          const batRuns = careerRes.data?.career?.batting?.runs || 0;
-          const bowlWkts = careerRes.data?.career?.bowling?.wickets || 0;
-          if (bowlWkts > 5 && batRuns < 20) {
-            setMilestonesCategory('bowling');
-          }
-        }
-        if (historyRes.success) {
-          setHistory(historyRes.data);
-          clientCache.set(historyKey, historyRes.data);
-        }
-      } catch (err) {
-        console.error('Failed to load profile details:', err);
-      } finally {
+    } finally {
+      if (seq === requestSeqRef.current) {
         setIsLoading(false);
       }
+    }
+  }, [playerId]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        fetchProfile();
+      }
+    });
+    return () => {
+      active = false;
     };
+  }, [fetchProfile]);
 
-    if (id) fetchProfile();
-  }, [id]);
-
-  // Filter history based on selected format tab
   const filteredHistory = useMemo(() => {
     if (selectedFormat === 'ALL') return history;
     return history.filter((h) => {
@@ -124,7 +147,6 @@ export default function PlayerCareerScreen() {
     });
   }, [history, selectedFormat]);
 
-  // Dynamic stats calculation (respects format filter)
   const displayStats = useMemo(() => {
     if (!playerData) return null;
     const baseCareer = playerData.career || {};
@@ -134,16 +156,15 @@ export default function PlayerCareerScreen() {
       const bw = baseCareer.bowling || {};
       const fld = baseCareer.fielding || {};
 
-      const outs = Math.max(0, (b.matches || 0) - (b.notOuts || 0));
+      const allBatInn = b.innings ?? b.matches ?? 0;
+      const outs = Math.max(0, allBatInn - (b.notOuts || 0));
       const avg = outs > 0 ? parseFloat(((b.runs || 0) / outs).toFixed(2)) : b.runs || 0;
       const sr = b.balls > 0 ? parseFloat((((b.runs || 0) / b.balls) * 100).toFixed(2)) : 0;
 
-      const oversToBalls = (o: number) => Math.floor(o) * 6 + Math.round((o % 1) * 10);
-      const totalBallsBowled = oversToBalls(bw.overs || 0);
+      const totalBallsBowled = toBalls(bw.overs || 0);
       const econ = totalBallsBowled > 0 ? parseFloat((((bw.runsConceded || 0) / totalBallsBowled) * 6).toFixed(2)) : 0;
 
       const allMatches = b.matches || baseCareer.matches || 0;
-      const allBatInn = b.innings ?? b.matches ?? 0;
       const allBowlInn = bw.innings ?? 0;
 
       return {
@@ -258,7 +279,7 @@ export default function PlayerCareerScreen() {
       }
 
       wickets += bowl.wickets || 0;
-      overs += bowl.overs || 0;
+      overs = addCricketOvers(overs, bowl.overs || 0);
       runsConceded += bowl.runsConceded || 0;
       maidens += bowl.maidens || 0;
 
@@ -279,10 +300,11 @@ export default function PlayerCareerScreen() {
       if (h.isMvp) mvps += 1;
     });
 
-    const outs = Math.max(0, filteredHistory.length - notOuts);
+    const outs = Math.max(0, battingInnings - notOuts);
     const avg = outs > 0 ? parseFloat((runs / outs).toFixed(2)) : runs;
     const sr = balls > 0 ? parseFloat(((runs / balls) * 100).toFixed(2)) : 0;
-    const econ = overs > 0 ? parseFloat((runsConceded / overs).toFixed(2)) : 0;
+    const totalBallsBowled = toBalls(overs);
+    const econ = totalBallsBowled > 0 ? parseFloat(((runsConceded / totalBallsBowled) * 6).toFixed(2)) : 0;
 
     const totalMatches = filteredHistory.length;
     const totalBattingInnings = battingInnings;
@@ -333,17 +355,19 @@ export default function PlayerCareerScreen() {
     const bat = c.batting || {};
     const bowl = c.bowling || {};
 
-    const outs = Math.max(0, (bat.matches || 0) - (bat.notOuts || 0));
+    const batInnings = bat.innings ?? bat.matches ?? 0;
+    const outs = Math.max(0, batInnings - (bat.notOuts || 0));
     const avg = outs > 0 ? bat.runs / outs : (bat.runs || 0);
     const sr = bat.balls > 0 ? (bat.runs / bat.balls) * 100 : 0;
 
     const bowlOvers = bowl.overs || 0;
+    const bowlBalls = toBalls(bowlOvers);
     const bowlRuns = bowl.runsConceded || 0;
-    const bowlEcon = bowlOvers > 0 ? bowlRuns / bowlOvers : 0;
+    const bowlEcon = bowlBalls > 0 ? (bowlRuns / bowlBalls) * 6 : 0;
     const bowlWkts = bowl.wickets || 0;
     const bowlBestW = bowl.bestBowling?.wickets || 0;
     const bowlBestR = bowl.bestBowling?.runs || 0;
-    const ballsPerWkt = bowlWkts > 0 && bowlOvers > 0 ? (bowlOvers * 6) / bowlWkts : 999;
+    const ballsPerWkt = bowlWkts > 0 && bowlBalls > 0 ? bowlBalls / bowlWkts : 999;
 
     const batting: AchievementBadge[] = [
       {
@@ -570,18 +594,43 @@ export default function PlayerCareerScreen() {
     return { battingBadges: batting, bowlingBadges: bowling };
   }, [playerData]);
 
+  const runsChartData = useMemo(
+    () => filteredHistory.map((h) => ({ date: h.date, value: h.batting?.runs || h.runs || 0 })),
+    [filteredHistory]
+  );
+  const wicketsChartData = useMemo(
+    () => filteredHistory.map((h) => ({ date: h.date, value: h.bowling?.wickets || h.wickets || 0 })),
+    [filteredHistory]
+  );
+  const srChartData = useMemo(
+    () => filteredHistory.map((h) => ({ date: h.date, value: h.batting?.strikeRate || h.strikeRate || 0 })),
+    [filteredHistory]
+  );
+  const econChartData = useMemo(
+    () => filteredHistory.map((h) => ({ date: h.date, value: h.bowling?.economy || h.economy || 0 })),
+    [filteredHistory]
+  );
+
   if (isLoading) {
     return (
-      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <ListSkeletonGroup count={5} itemHeight={96} />
+      </View>
+    );
+  }
+
+  if (errorMsg && !playerData) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <ErrorStateView message={errorMsg} onRetry={fetchProfile} />
       </View>
     );
   }
 
   if (!playerData) {
     return (
-      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
-        <Text style={{ color: colors.text }}>Player profile not found.</Text>
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <ErrorStateView title="Player not found" message="Player profile not found or has been removed." onRetry={fetchProfile} />
       </View>
     );
   }
@@ -632,12 +681,6 @@ export default function PlayerCareerScreen() {
   const batting = stats.batting;
   const bowling = stats.bowling;
   const fielding = stats.fielding;
-
-  // Prepare chart datasets for the filtered subset
-  const runsChartData = filteredHistory.map((h) => ({ date: h.date, value: h.batting?.runs || h.runs || 0 }));
-  const wicketsChartData = filteredHistory.map((h) => ({ date: h.date, value: h.bowling?.wickets || h.wickets || 0 }));
-  const srChartData = filteredHistory.map((h) => ({ date: h.date, value: h.batting?.strikeRate || h.strikeRate || 0 }));
-  const econChartData = filteredHistory.map((h) => ({ date: h.date, value: h.bowling?.economy || h.economy || 0 }));
 
   const winRate =
     stats.matches > 0 && stats.wins + stats.losses > 0
@@ -846,7 +889,7 @@ export default function PlayerCareerScreen() {
         <View style={styles.sectionHeaderRow}>
           <Text style={[styles.sectionHeading, { color: colors.text }]}>🏆 Career Milestones & Badges</Text>
           <Text style={[styles.sectionBadgeCount, { color: colors.primary, backgroundColor: colors.primary + '20' }]}>
-            {(milestonesCategory === 'batting' ? battingBadges : bowlingBadges).filter((b) => b.unlocked).length}/10 Unlocked
+            {(milestonesCategory === 'batting' ? battingBadges : bowlingBadges).filter((b) => b.unlocked).length}/{(milestonesCategory === 'batting' ? battingBadges : bowlingBadges).length} Unlocked
           </Text>
         </View>
 

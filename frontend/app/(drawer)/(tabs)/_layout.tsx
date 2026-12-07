@@ -5,6 +5,7 @@ import { useDrawerStore } from '../../../store/drawerStore';
 import { TouchableOpacity, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { HamburgerIcon } from '../../../components/Icons';
 
 const HomeIcon = ({ color }: { color?: any }) => (
   <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
@@ -33,21 +34,9 @@ const CompareIcon = ({ color }: { color?: any }) => (
   </Svg>
 );
 
-const TournamentIcon = ({ color }: { color?: any }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v3c0 2.44 1.72 4.48 4 4.81V18h-3v2h16v-2h-3v-3.19c2.28-.33 4-2.37 4-4.81V7c0-1.1-.9-2-2-2zM5 10V7h2v3H5zm14 0h-2V7h2v3z" fill={color} />
-  </Svg>
-);
-
 const StatsIcon = ({ color }: { color?: any }) => (
   <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
     <Path d="M16 11V3H8v6H2v12h20V11h-6zm-6-6h4v14h-4V5zm-6 6h4v8H4v-8zm16 8h-4v-6h4v6z" fill={color} />
-  </Svg>
-);
-
-const HamburgerIcon = ({ color }: { color?: any }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill={color} />
   </Svg>
 );
 
@@ -57,7 +46,13 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
 
   const renderHeaderLeft = () => (
-    <TouchableOpacity onPress={openDrawer} style={{ marginLeft: 18 }}>
+    <TouchableOpacity
+      onPress={openDrawer}
+      style={{ marginLeft: 18 }}
+      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      accessibilityRole="button"
+      accessibilityLabel="Open navigation menu"
+    >
       <HamburgerIcon color={colors.text} />
     </TouchableOpacity>
   );
@@ -82,6 +77,7 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: colors.background },
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textMuted,
+        tabBarHideOnKeyboard: true,
         tabBarStyle: {
           position: "absolute",
           bottom: Math.max(insets.bottom, 16),

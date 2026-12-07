@@ -1,12 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Animated,
-  Dimensions,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   useWindowDimensions,
   Pressable,
   ScrollView,
@@ -18,7 +16,6 @@ import { useDrawerStore } from '../../store/drawerStore';
 import { useAuthStore } from '../../store/authStore';
 import Avatar from '../../components/Avatar';
 
-// DRAWER_WIDTH will be calculated dynamically
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export default function DrawerLayout() {
@@ -32,8 +29,8 @@ export default function DrawerLayout() {
   const { width: SCREEN_WIDTH } = useWindowDimensions();
   const DRAWER_WIDTH = SCREEN_WIDTH * 0.75 > 300 ? 300 : SCREEN_WIDTH * 0.75;
 
-  const slideAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
-  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const [slideAnim] = useState(() => new Animated.Value(-DRAWER_WIDTH));
+  const [fadeAnim] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     if (isOpen) {
@@ -63,18 +60,27 @@ export default function DrawerLayout() {
         }),
       ]).start();
     }
-  }, [isOpen]);
+  }, [isOpen, DRAWER_WIDTH, slideAnim, fadeAnim]);
 
-  const handleNavigate = (path: string) => {
+  const handleNavigate = (path: string, isRootHome = false) => {
     closeDrawer();
-    router.push(path as any);
+    if (isRootHome) {
+      router.navigate(path as any);
+    } else {
+      router.push(path as any);
+    }
   };
 
   const handleLogout = async () => {
     closeDrawer();
     await logout();
-    router.replace('/(auth)/login');
   };
+
+  const isDashboardActive =
+    pathname === '/' ||
+    pathname === '/index' ||
+    pathname === '/(drawer)/(tabs)' ||
+    pathname === '/(drawer)/(tabs)/index';
 
   return (
     <View style={styles.container}>
@@ -92,6 +98,8 @@ export default function DrawerLayout() {
 
       {/* Drawer Panel */}
       <Animated.View
+        accessibilityElementsHidden={!isOpen}
+        importantForAccessibility={isOpen ? 'yes' : 'no-hide-descendants'}
         style={[
           styles.drawerPanel,
           {
@@ -122,10 +130,11 @@ export default function DrawerLayout() {
           keyboardShouldPersistTaps="handled"
         >
           <TouchableOpacity
-            style={[styles.menuItem, (pathname === '/' || pathname === '/(drawer)/(tabs)') && { backgroundColor: colors.surfaceLighter }]}
-            onPress={() => handleNavigate('/')}
+            style={[styles.menuItem, isDashboardActive && { backgroundColor: colors.surfaceLighter }]}
+            onPress={() => handleNavigate('/(drawer)/(tabs)', true)}
+            accessibilityRole="button"
           >
-            <Text style={[styles.menuText, { color: (pathname === '/' || pathname === '/(drawer)/(tabs)') ? colors.primary : colors.text }]}>Dashboard</Text>
+            <Text style={[styles.menuText, { color: isDashboardActive ? colors.primary : colors.text }]}>Dashboard</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -153,14 +162,14 @@ export default function DrawerLayout() {
             style={[styles.menuItem, pathname.includes('/ipl') && { backgroundColor: colors.surfaceLighter }]}
             onPress={() => handleNavigate('/(drawer)/ipl')}
           >
-            <Text style={[styles.menuText, { color: pathname.includes('/ipl') ? '#F59E0B' : colors.text }]}>⚡ IPL Hub</Text>
+            <Text style={[styles.menuText, { color: pathname.includes('/ipl') ? colors.gold : colors.text }]}>⚡ IPL Hub</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.menuItem, pathname.includes('records') && { backgroundColor: colors.surfaceLighter }]}
             onPress={() => handleNavigate('/(drawer)/records')}
           >
-            <Text style={[styles.menuText, { color: pathname.includes('records') ? '#F59E0B' : colors.text }]}>📜 Cricket Records</Text>
+            <Text style={[styles.menuText, { color: pathname.includes('records') ? colors.gold : colors.text }]}>📜 Cricket Records</Text>
           </TouchableOpacity>
 
           <TouchableOpacity

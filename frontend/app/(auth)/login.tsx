@@ -17,6 +17,7 @@ export default function LoginScreen() {
   const router = useRouter();
 
   const handleLogin = async () => {
+    if (isLoading) return;
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setErrorMessage('Please enter your email address or username.');
@@ -32,7 +33,6 @@ export default function LoginScreen() {
     setIsLoading(true);
     try {
       await login(trimmedEmail, password);
-      router.replace('/(drawer)/(tabs)');
     } catch (err: any) {
       const msg = err.message || 'Unable to log in. Please check your credentials.';
       setErrorMessage(msg);
@@ -111,7 +111,7 @@ export default function LoginScreen() {
         </View>
 
         <View style={styles.footer}>
-          <Text style={{ color: colors.textMuted }}>Don't have an account? </Text>
+          <Text style={{ color: colors.textMuted }}>Don&apos;t have an account? </Text>
           <TouchableOpacity onPress={() => router.push('/(auth)/signup')}>
             <Text style={{ color: colors.primary, fontWeight: '700' }}>Sign Up</Text>
           </TouchableOpacity>

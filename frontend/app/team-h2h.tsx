@@ -1,90 +1,93 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  ActivityIndicator,
   TouchableOpacity,
   RefreshControl,
   TextInput,
-  Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../components/Theme';
 import Card from '../components/Card';
 import TeamLogo from '../components/TeamLogo';
+import { BackIcon, SearchIcon } from '../components/Icons';
+import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
+import { formatMatchDate } from '../utils/cricketStats';
 import api from '../services/api';
-import Svg, { Path } from 'react-native-svg';
-
-const BackIcon = ({ color }: { color: string }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill={color} />
-  </Svg>
-);
-
-const SearchIcon = ({ color }: { color: string }) => (
-  <Svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
-      fill={color}
-    />
-  </Svg>
-);
 
 export default function TeamH2HScreen() {
   const { colors, isDarkMode } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ teamId?: string }>();
+  const params = useLocalSearchParams<{ teamId?: string | string[] }>();
 
-  const targetTeamId = params.teamId || 'india';
+  const targetTeamId = (Array.isArray(params.teamId) ? params.teamId[0] : params.teamId) || 'india';
 
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [data, setData] = useState<any>(null);
   const [selectedFormat, setSelectedFormat] = useState<'all' | 't20' | 'odi' | 'test'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedOpponentId, setExpandedOpponentId] = useState<string | null>(null);
 
-  const fetchH2H = async (fmt = selectedFormat, isRefresh = false) => {
+  const requestSeqRef = useRef(0);
+
+  const fetchH2H = useCallback(async (fmt = selectedFormat, isRefresh = false) => {
+    const seq = ++requestSeqRef.current;
+    if (!isRefresh) setIsLoading(true);
+    setErrorMsg(null);
     try {
-      if (!isRefresh) setIsLoading(true);
       const res = await api.get(`/teams/head-to-head/${targetTeamId}?format=${fmt}`);
+      if (seq !== requestSeqRef.current) return;
       if (res.data?.success) {
         setData(res.data.data);
       }
-    } catch (err) {
-      console.error('Error fetching head-to-head data:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      setErrorMsg(err?.response?.data?.message || 'Unable to load head-to-head stats.');
     } finally {
-      setIsLoading(false);
-      setRefreshing(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
-
-  useEffect(() => {
-    fetchH2H(selectedFormat);
   }, [selectedFormat, targetTeamId]);
 
-  const handleRefresh = () => {
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        fetchH2H(selectedFormat, false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchH2H, selectedFormat, targetTeamId]);
+
+  const handleRefresh = useCallback(() => {
     setRefreshing(true);
     fetchH2H(selectedFormat, true);
-  };
+  }, [fetchH2H, selectedFormat]);
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
     } else {
       router.replace('/(drawer)/teams' as any);
     }
-  };
+  }, [router]);
 
-  const toggleExpand = (oppId: string) => {
+  const toggleExpand = useCallback((oppId: string) => {
     setExpandedOpponentId((prev) => (prev === oppId ? null : oppId));
-  };
+  }, []);
 
   const teamName = data?.team?.name || 'India';
+  const teamShort = data?.team?.shortName || teamName.slice(0, 3).toUpperCase();
   const summary = data?.summary || {
     totalPlayed: 0,
     totalWon: 0,
@@ -94,15 +97,17 @@ export default function TeamH2HScreen() {
     overallWinPercentage: '0.0%',
   };
 
-  const opponents = (data?.opponents || []).filter((opp: any) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    return (
-      (opp.opponentName || '').toLowerCase().includes(q) ||
-      (opp.opponentShortName || '').toLowerCase().includes(q) ||
-      (opp.teamId || '').toLowerCase().includes(q)
-    );
-  });
+  const opponents = useMemo(() => {
+    return (data?.opponents || []).filter((opp: any) => {
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase().trim();
+      return (
+        (opp.opponentName || '').toLowerCase().includes(q) ||
+        (opp.opponentShortName || '').toLowerCase().includes(q) ||
+        (opp.teamId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [data?.opponents, searchQuery]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -185,9 +190,9 @@ export default function TeamH2HScreen() {
                 size={46}
               />
               <View style={{ marginLeft: 12 }}>
-                <Text style={[styles.heroTeamName, { color: colors.text }]}>Team India</Text>
+                <Text style={[styles.heroTeamName, { color: colors.text }]}>{teamName}</Text>
                 <Text style={[styles.heroSubText, { color: colors.textMuted }]}>
-                  {summary.totalPlayed} matches played against {opponents.length} international teams
+                  {summary.totalPlayed} matches played against {opponents.length} opponent teams
                 </Text>
               </View>
             </View>
@@ -253,12 +258,9 @@ export default function TeamH2HScreen() {
         </View>
 
         {isLoading ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color={colors.primary} />
-            <Text style={{ color: colors.textMuted, marginTop: 12, fontSize: 13 }}>
-              Calculating points table & match records...
-            </Text>
-          </View>
+          <ListSkeletonGroup count={5} itemHeight={68} />
+        ) : errorMsg && opponents.length === 0 ? (
+          <ErrorStateView message={errorMsg} onRetry={handleRefresh} />
         ) : opponents.length === 0 ? (
           <Card style={styles.emptyCard}>
             <Text style={{ fontSize: 24, textAlign: 'center', marginBottom: 6 }}>🏏</Text>
@@ -348,10 +350,11 @@ export default function TeamH2HScreen() {
 
                       {opp.recentMatches && opp.recentMatches.length > 0 ? (
                         opp.recentMatches.map((m: any, mIdx: number) => {
-                          const mDate = m.date
-                            ? new Date(m.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-                            : 'Recent';
-                          const isIndiaWin = (m.result || '').toLowerCase().includes('india won');
+                          const mDate = formatMatchDate(m.date, 'Recent', { month: 'short', day: 'numeric', year: 'numeric' });
+                          const lowerResult = (m.result || '').toLowerCase();
+                          const isTeamWin =
+                            lowerResult.includes(`${teamName.toLowerCase()} won`) ||
+                            lowerResult.includes(`${teamShort.toLowerCase()} won`);
 
                           return (
                             <TouchableOpacity
@@ -371,14 +374,14 @@ export default function TeamH2HScreen() {
                                 <Text
                                   style={[
                                     styles.historyResultText,
-                                    { color: isIndiaWin ? '#10B981' : colors.text },
+                                    { color: isTeamWin ? '#10B981' : colors.text },
                                   ]}
                                   numberOfLines={1}
                                 >
                                   {m.result}
                                 </Text>
                                 <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
-                                  IND: {m.teamScore} • {opp.opponentShortName}: {m.opponentScore}
+                                  {teamShort}: {m.teamScore} • {opp.opponentShortName}: {m.opponentScore}
                                 </Text>
                               </View>
                               <Text style={{ fontSize: 13, color: colors.primary, fontWeight: '800', marginLeft: 8 }}>

@@ -1,5 +1,5 @@
-import React, { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, ActivityIndicator, TextInput, TouchableOpacity, Alert, Modal, Platform } from 'react-native';
+import React, { memo, useState, useCallback, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, Alert, Modal, Platform, KeyboardAvoidingView } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../components/Theme';
@@ -8,26 +8,82 @@ import { Input } from '../../components/Input';
 import { Button } from '../../components/Button';
 import Card from '../../components/Card';
 import TeamLogo from '../../components/TeamLogo';
+import { HamburgerIcon, BackIcon } from '../../components/Icons';
+import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../../components/StateViews';
+import { TeamInfo } from '../../types/cricket';
 import api from '../../services/api';
 import Svg, { Path } from 'react-native-svg';
-
-const HamburgerIcon = ({ color }: { color: string }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" fill={color} />
-  </Svg>
-);
-
-const BackIcon = ({ color }: { color: string }) => (
-  <Svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <Path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" fill={color} />
-  </Svg>
-);
 
 const ChevronRightIcon = ({ color }: { color: string }) => (
   <Svg width="16" height="16" viewBox="0 0 24 24" fill="none">
     <Path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" fill={color} />
   </Svg>
 );
+
+interface TeamRowProps {
+  item: TeamInfo;
+  colors: any;
+  onOpenProfile: (id: string) => void;
+  onOpenH2H: (id: string) => void;
+}
+
+const TeamRowItem = memo<TeamRowProps>(({ item, colors, onOpenProfile, onOpenH2H }) => {
+  const teamId = item._id || item.teamId || '';
+  const isIndia = item.name?.toLowerCase().includes('india') || item.shortName?.toLowerCase() === 'ind';
+  const nrrNum = Number(item.stats?.nrr ?? 0);
+  const nrrDisplay = Number.isFinite(nrrNum) ? nrrNum.toFixed(2) : '0.00';
+
+  return (
+    <Card style={styles.card}>
+      <View style={styles.row}>
+        <TouchableOpacity
+          style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+          activeOpacity={0.75}
+          onPress={() => teamId && onOpenProfile(teamId)}
+        >
+          <TeamLogo
+            teamName={item.name}
+            shortName={item.shortName}
+            teamId={item.teamId}
+            logoUrl={item.logo || item.logoUrl}
+            size={42}
+            containerStyle={styles.avatar}
+          />
+          <View style={styles.info}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Text style={[styles.name, { color: colors.text }]}>{item.name}</Text>
+            </View>
+            <Text style={[styles.stats, { color: colors.textMuted }]}>
+              Matches: {item.stats?.matches || 0} | NRR: {nrrDisplay}
+            </Text>
+          </View>
+        </TouchableOpacity>
+
+        {isIndia && teamId && (
+          <TouchableOpacity
+            onPress={() => onOpenH2H(teamId)}
+            style={[styles.miniH2hBadge, { backgroundColor: colors.primary + '20', borderColor: colors.primary, marginRight: 8 }]}
+            activeOpacity={0.7}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+          >
+            <Text style={[styles.miniH2hText, { color: colors.primary }]}>H2H 📊</Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => teamId && onOpenProfile(teamId)}
+          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+        >
+          <Text style={[styles.pointsText, { color: colors.primary }]}>
+            {item.stats?.points || 0} pts
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </Card>
+  );
+});
+TeamRowItem.displayName = 'TeamRowItem';
 
 export default function TeamsDrawerScreen() {
   const { colors, isDarkMode } = useTheme();
@@ -36,33 +92,59 @@ export default function TeamsDrawerScreen() {
   const openDrawer = useDrawerStore((state) => state.openDrawer);
 
   const [isLoading, setIsLoading] = useState(true);
-  const [teams, setTeams] = useState<any[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [teams, setTeams] = useState<TeamInfo[]>([]);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [createModalVisible, setCreateModalVisible] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const fetchTeams = async (searchQuery = '') => {
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const fetchTeams = useCallback(async (searchQuery = '', isRefresh = false) => {
+    const seq = ++requestSeqRef.current;
+    if (!isRefresh) setErrorMsg(null);
     try {
-      const res = await api.get(`/teams?search=${searchQuery}`);
-      if (res.data.success) {
-        setTeams(res.data.data);
+      const encoded = encodeURIComponent(searchQuery);
+      const res = await api.get(`/teams?search=${encoded}`);
+      if (seq !== requestSeqRef.current) return;
+      if (res.data?.success) {
+        setTeams(Array.isArray(res.data.data) ? res.data.data : []);
       }
-    } catch (err) {
-      console.error('Error fetching teams:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      setErrorMsg(err?.response?.data?.message || 'Failed to load teams.');
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
       setIsLoading(true);
-      fetchTeams(search);
-    }, [search])
+      fetchTeams(debouncedSearch, false);
+    }, [debouncedSearch, fetchTeams])
   );
 
-  const handleCreateTeam = async () => {
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchTeams(debouncedSearch, true);
+  }, [debouncedSearch, fetchTeams]);
+
+  const handleCreateTeam = useCallback(async () => {
+    if (isSubmitting) return;
     if (!newTeamName.trim()) {
       Alert.alert('Error', 'Team name cannot be empty');
       return;
@@ -70,25 +152,43 @@ export default function TeamsDrawerScreen() {
 
     setIsSubmitting(true);
     try {
-      const res = await api.post('/teams', { name: newTeamName });
-      if (res.data.success) {
+      const res = await api.post('/teams', { name: newTeamName.trim() });
+      if (res.data?.success) {
         Alert.alert('Success', 'Team created successfully!');
         setNewTeamName('');
         setCreateModalVisible(false);
-        fetchTeams(search);
+        fetchTeams(debouncedSearch, false);
       } else {
-        throw new Error(res.data.message || 'Creation failed');
+        throw new Error(res.data?.message || 'Creation failed');
       }
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.message || err.message || 'Failed to create team');
     } finally {
       setIsSubmitting(false);
     }
-  };
+  }, [debouncedSearch, fetchTeams, isSubmitting, newTeamName]);
+
+  const handleOpenProfile = useCallback((id: string) => {
+    router.push({ pathname: '/team-profile', params: { id } });
+  }, [router]);
+
+  const handleOpenH2H = useCallback((id: string) => {
+    router.push({ pathname: '/team-h2h' as any, params: { teamId: id } });
+  }, [router]);
+
+  const renderTeamRow = useCallback(({ item }: { item: TeamInfo }) => (
+    <TeamRowItem
+      item={item}
+      colors={colors}
+      onOpenProfile={handleOpenProfile}
+      onOpenH2H={handleOpenH2H}
+    />
+  ), [colors, handleOpenH2H, handleOpenProfile]);
+
+  const keyExtractor = useCallback((item: TeamInfo, idx: number) => item._id || item.teamId || String(idx), []);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Top Header Bar */}
       <View style={[styles.headerBar, { backgroundColor: colors.surface, borderBottomColor: colors.border, paddingTop: Math.max(insets.top, 12) + 6 }]}>
         <TouchableOpacity
           onPress={() => router.replace('/(drawer)/(tabs)')}
@@ -107,7 +207,6 @@ export default function TeamsDrawerScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Team India Head-to-Head Points Table Banner */}
       <TouchableOpacity
         style={[
           styles.h2hCard,
@@ -141,7 +240,6 @@ export default function TeamsDrawerScreen() {
         </View>
       </TouchableOpacity>
 
-      {/* Search & Create Row */}
       <View style={styles.topRow}>
         <View style={[styles.searchContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <TextInput
@@ -161,64 +259,35 @@ export default function TeamsDrawerScreen() {
       </View>
 
       {isLoading ? (
-        <View style={styles.loader}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+        <ListSkeletonGroup count={6} itemHeight={76} />
+      ) : errorMsg && teams.length === 0 ? (
+        <ErrorStateView message={errorMsg} onRetry={handleRefresh} />
       ) : (
         <FlatList
           data={teams}
-          keyExtractor={(item) => item._id}
-          contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <TouchableOpacity onPress={() => router.push({ pathname: '/team-profile', params: { id: item._id } })}>
-              <Card style={styles.card}>
-                <View style={styles.row}>
-                  <TeamLogo
-                    teamName={item.name}
-                    shortName={item.shortName}
-                    teamId={item.teamId}
-                    logoUrl={item.logo || item.logoUrl}
-                    size={42}
-                    containerStyle={styles.avatar}
-                  />
-                  <View style={styles.info}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <Text style={[styles.name, { color: colors.text }]}>{item.name}</Text>
-                      {(item.name?.toLowerCase().includes('india') || item.shortName?.toLowerCase() === 'ind') && (
-                        <TouchableOpacity
-                          onPress={() => router.push({ pathname: '/team-h2h' as any, params: { teamId: item._id } })}
-                          style={[styles.miniH2hBadge, { backgroundColor: colors.primary + '20', borderColor: colors.primary }]}
-                          activeOpacity={0.7}
-                        >
-                          <Text style={[styles.miniH2hText, { color: colors.primary }]}>H2H 📊</Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                    <Text style={[styles.stats, { color: colors.textMuted }]}>
-                      Matches: {item.stats?.matches || 0} | NRR: {item.stats?.nrr || '0.00'}
-                    </Text>
-                  </View>
-                  <Text style={[styles.pointsText, { color: colors.primary }]}>
-                    {item.stats?.points || 0} pts
-                  </Text>
-                </View>
-              </Card>
-            </TouchableOpacity>
-          )}
+          keyExtractor={keyExtractor}
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 30 }]}
+          renderItem={renderTeamRow}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <Text style={{ color: colors.textMuted }}>No teams created yet.</Text>
-            </View>
+            <EmptyStateView title="No teams found" subtitle="No teams created yet or matching your search." />
           }
         />
       )}
 
-      {/* Create Team Modal */}
       <Modal visible={createModalVisible} transparent animationType="slide" onRequestClose={() => setCreateModalVisible(false)}>
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
           <Card style={styles.modalCard}>
             <Text style={[styles.modalTitle, { color: colors.text }]}>Create Team</Text>
-            
+
             <Input
               label="Team Name"
               placeholder="e.g. Royal Challengers"
@@ -241,7 +310,7 @@ export default function TeamsDrawerScreen() {
               />
             </View>
           </Card>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

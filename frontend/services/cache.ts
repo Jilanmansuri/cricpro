@@ -127,6 +127,19 @@ class ClientCacheManager {
       console.warn('AsyncStorage clear error:', e);
     }
   }
+
+  /**
+   * Invalidate all stats, leaderboard, records, rankings, and player career caches after mutations.
+   */
+  public async invalidateStatsCaches(): Promise<void> {
+    await Promise.all([
+      this.invalidatePrefix('leaderboard_'),
+      this.invalidatePrefix('records_'),
+      this.invalidatePrefix('rankings_'),
+      this.invalidatePrefix('player_career_'),
+      this.invalidatePrefix('player_history_'),
+    ]);
+  }
 }
 
 export const clientCache = new ClientCacheManager();

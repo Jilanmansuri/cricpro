@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Path, Circle, Line, Text as SvgText, G } from 'react-native-svg';
 import { useTheme } from './Theme';
 
@@ -22,6 +22,7 @@ export const LineChart: React.FC<ChartProps> = ({
   suffix = '',
 }) => {
   const { colors } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
 
   if (!data || data.length === 0) {
     return (
@@ -31,7 +32,7 @@ export const LineChart: React.FC<ChartProps> = ({
     );
   }
 
-  const screenWidth = Dimensions.get('window').width - 48; // Padding offset
+  const screenWidth = Math.max(240, windowWidth - 48); // Padding offset
   const chartHeight = 180;
   const paddingLeft = 35;
   const paddingRight = 15;
@@ -50,7 +51,12 @@ export const LineChart: React.FC<ChartProps> = ({
   const points = data.map((dp, idx) => {
     const x = paddingLeft + (idx / Math.max(data.length - 1, 1)) * chartWidth;
     const y = paddingTop + chartEffHeight - ((dp.value - minVal) / (maxVal - minVal)) * chartEffHeight;
-    return { x, y, val: dp.value, label: new Date(dp.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) };
+    const parsedDate = dp.date ? new Date(dp.date) : null;
+    const safeLabel =
+      parsedDate && !Number.isNaN(parsedDate.getTime())
+        ? parsedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        : String(dp.date || `#${idx + 1}`);
+    return { x, y, val: dp.value, label: safeLabel };
   });
 
   // Construct SVG Path

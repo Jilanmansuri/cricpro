@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import api, { API_BASE_URL } from './api';
+import { clientCache } from './cache';
 
 const OFFLINE_QUEUE_KEY = 'cricstats_pending_sync_matches';
 
@@ -14,7 +15,7 @@ export class SyncManager {
       
       // Add unique timestamp id
       const queuedItem = {
-        id: `offline_${Date.now()}`,
+        id: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         payload,
         queuedAt: new Date().toISOString(),
       };
@@ -80,19 +81,37 @@ export class SyncManager {
 
       for (const item of queue) {
         try {
-          const res = await api.post('/matches/save', item.payload);
-          if (res.data.success) {
+          let res;
+          try {
+            res = await api.post('/matches/save', item.payload);
+          } catch (saveErr: any) {
+            if (saveErr?.response?.status === 404) {
+              res = await api.post('/manual-match/save', item.payload);
+            } else {
+              throw saveErr;
+            }
+          }
+          if (res.data?.success) {
             syncedCount++;
           } else {
             remainingQueue.push(item);
           }
-        } catch (err) {
-          console.error(`Failed to sync queued item ${item.id}:`, err);
-          remainingQueue.push(item); // Keep in queue for retry later
+        } catch (err: any) {
+          const status = err?.response?.status;
+          // Drop malformed 400/422 payloads so they do not wedge future valid syncs forever
+          if (status === 400 || status === 422) {
+            console.warn(`Dropping invalid offline queued item ${item.id} (status ${status})`);
+          } else {
+            console.error(`Failed to sync queued item ${item.id}:`, err);
+            remainingQueue.push(item);
+          }
         }
       }
 
       await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remainingQueue));
+      if (syncedCount > 0) {
+        await clientCache.invalidateStatsCaches();
+      }
       this.isSyncing = false;
       return { success: true, syncedCount };
     } catch (err) {

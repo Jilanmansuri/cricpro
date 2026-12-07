@@ -285,6 +285,78 @@ export const deleteNameMapping = async (id: string): Promise<any> => {
   return res.data;
 };
 
+export const KNOWN_FULL_NAMES: Record<string, string> = {
+  'a sharma': 'Abhishek Sharma',
+  's samson': 'Sanju Samson',
+  's gill': 'Shubman Gill',
+  's yadav': 'Suryakumar Yadav',
+  'r gaikwad': 'Ruturaj Gaikwad',
+  'h pandya': 'Hardik Pandya',
+  'a patel': 'Axar Patel',
+  'arshdeep': 'Arshdeep Singh',
+  'j bumrah': 'Jasprit Bumrah',
+  'm siraj': 'Mohammed Siraj',
+  'y kuldeep': 'Kuldeep Yadav',
+  'k yadav': 'Kuldeep Yadav',
+  'r pant': 'Rishabh Pant',
+  'v kohli': 'Virat Kohli',
+  'rohit': 'Rohit Sharma',
+  'r sharma': 'Rohit Sharma',
+  'y jaiswal': 'Yashasvi Jaiswal',
+  's dube': 'Shivam Dube',
+  'k rahul': 'KL Rahul',
+  'kl rahul': 'KL Rahul',
+  'r jadeja': 'Ravindra Jadeja',
+  'k pandya': 'Krunal Pandya',
+  'r ashwin': 'Ravichandran Ashwin',
+  'kuldeep': 'Kuldeep Yadav',
+  'y chahal': 'Yuzvendra Chahal',
+  'm shami': 'Mohammed Shami',
+  'b kumar': 'Bhuvneshwar Kumar',
+  'd chahar': 'Deepak Chahar',
+  'r rinku': 'Rinku Singh',
+  'rinku': 'Rinku Singh',
+  's iyer': 'Shreyas Iyer',
+  'v iyer': 'Venkatesh Iyer',
+  't varma': 'Tilak Varma',
+  'w sundar': 'Washington Sundar',
+  'q de kock': 'Quinton de Kock',
+  'h klaasen': 'Heinrich Klaasen',
+  'd miller': 'David Miller',
+  'k rabada': 'Kagiso Rabada',
+  'a nortje': 'Anrich Nortje',
+  't stubbs': 'Tristan Stubbs',
+  'm jansen': 'Marco Jansen',
+  'g coetzee': 'Gerald Coetzee',
+  't bavuma': 'Temba Bavuma',
+  'a markram': 'Aiden Markram',
+  'k maharaj': 'Keshav Maharaj',
+  'l ngidi': 'Lungi Ngidi',
+  'd brevis': 'Dewald Brevis',
+  'n ahmad': 'Noor Ahmad',
+  'k ahmed': 'Khaleel Ahmed',
+  'j overton': 'Jamie Overton',
+  'u patel': 'Urvil Patel',
+  'a kamboj': 'Anshul Kamboj',
+  'a mhatre': 'Ayush Mhatre',
+  'a hosein': 'Akeal Hosein',
+};
+
+export const getDisplayPlayerName = (player: { name?: string; fullName?: string } | string | null | undefined): string => {
+  if (!player) return 'Player';
+  if (typeof player === 'string') {
+    const key = player.trim().toLowerCase();
+    return KNOWN_FULL_NAMES[key] || player;
+  }
+  if (player.fullName && typeof player.fullName === 'string' && player.fullName.trim().length > 0) {
+    return player.fullName.trim();
+  }
+  const rawName = (player.name || '').trim();
+  const key = rawName.toLowerCase();
+  if (KNOWN_FULL_NAMES[key]) return KNOWN_FULL_NAMES[key];
+  return rawName || 'Player';
+};
+
 export const applyMappingsToExistingPlayers = async (): Promise<any> => {
   const res = await api.post('/players/name-mappings/apply-existing');
   return res.data;

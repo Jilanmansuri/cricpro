@@ -18,6 +18,7 @@ export default function SignupScreen() {
   const router = useRouter();
 
   const handleSignup = async () => {
+    if (isLoading) return;
     if (!username.trim() || !email.trim() || !password || !confirmPassword) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
@@ -41,7 +42,6 @@ export default function SignupScreen() {
     setIsLoading(true);
     try {
       await signup(username.trim(), email.trim(), password);
-      router.replace('/(drawer)/(tabs)');
     } catch (err: any) {
       Alert.alert('Signup Failed', err.message || 'Something went wrong');
     } finally {

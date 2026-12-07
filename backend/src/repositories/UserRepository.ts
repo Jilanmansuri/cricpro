@@ -34,7 +34,11 @@ export class UserRepository extends BaseRepository<IUser> {
   }
 
   async updateRefreshToken(id: string, token: string | null): Promise<void> {
-    await this.model.findByIdAndUpdate(id, { refreshToken: token || undefined }).exec();
+    if (token) {
+      await this.model.findByIdAndUpdate(id, { $set: { refreshToken: token } }).exec();
+    } else {
+      await this.model.findByIdAndUpdate(id, { $unset: { refreshToken: 1 } }).exec();
+    }
   }
 
   async findByRefreshToken(token: string): Promise<IUser | null> {

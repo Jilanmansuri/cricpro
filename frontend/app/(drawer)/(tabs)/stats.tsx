@@ -1,5 +1,5 @@
-import React, { useState, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, ScrollView, Image, Animated, RefreshControl } from 'react-native';
+import React, { useState, useCallback, useRef, useMemo } from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Animated, RefreshControl } from 'react-native';
 import { useTheme } from '../../../components/Theme';
 import Card from '../../../components/Card';
 import Avatar from '../../../components/Avatar';
@@ -7,66 +7,20 @@ import api from '../../../services/api';
 import { useFocusEffect, useRouter } from 'expo-router';
 import TeamLogo from '../../../components/TeamLogo';
 import { clientCache } from '../../../services/cache';
+import { getDisplayPlayerName } from '../../../services/nameMappingService';
+import {
+  calcStrikeRate,
+  calcBattingAvg,
+  calcEconomy,
+  toBalls,
+  formatMatchDate,
+  extractPlayerRouteId,
+} from '../../../utils/cricketStats';
+import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../../../components/StateViews';
 
-const KNOWN_FULL_NAMES: Record<string, string> = {
-  'a sharma': 'Abhishek Sharma',
-  's samson': 'Sanju Samson',
-  's gill': 'Shubman Gill',
-  's yadav': 'Suryakumar Yadav',
-  'r gaikwad': 'Ruturaj Gaikwad',
-  'h pandya': 'Hardik Pandya',
-  'a patel': 'Axar Patel',
-  'arshdeep': 'Arshdeep Singh',
-  'j bumrah': 'Jasprit Bumrah',
-  'm siraj': 'Mohammed Siraj',
-  'r pant': 'Rishabh Pant',
-  'v kohli': 'Virat Kohli',
-  'rohit': 'Rohit Sharma',
-  'r sharma': 'Rohit Sharma',
-  'y jaiswal': 'Yashasvi Jaiswal',
-  's dube': 'Shivam Dube',
-  'k rahul': 'KL Rahul',
-  'kl rahul': 'KL Rahul',
-  'r jadeja': 'Ravindra Jadeja',
-  'k pandya': 'Krunal Pandya',
-  'r ashwin': 'Ravichandran Ashwin',
-  'kuldeep': 'Kuldeep Yadav',
-  'y chahal': 'Yuzvendra Chahal',
-  'm shami': 'Mohammed Shami',
-  'b kumar': 'Bhuvneshwar Kumar',
-  'd chahar': 'Deepak Chahar',
-  'r rinku': 'Rinku Singh',
-  'rinku': 'Rinku Singh',
-  's iyer': 'Shreyas Iyer',
-  'v iyer': 'Venkatesh Iyer',
-  'w sundar': 'Washington Sundar',
-  'q de kock': 'Quinton de Kock',
-  'h klaasen': 'Heinrich Klaasen',
-  'd miller': 'David Miller',
-  'k rabada': 'Kagiso Rabada',
-  'a nortje': 'Anrich Nortje',
-  't stubbs': 'Tristan Stubbs',
-  'm jansen': 'Marco Jansen',
-  'g coetzee': 'Gerald Coetzee',
-  't bavuma': 'Temba Bavuma',
-  'a markram': 'Aiden Markram',
-  'k maharaj': 'Keshav Maharaj',
-  'l ngidi': 'Lungi Ngidi',
-};
-
-function getDisplayPlayerName(player: any): string {
-  if (!player) return 'Player';
-  if (player.fullName && typeof player.fullName === 'string' && player.fullName.trim().length > 0) {
-    return player.fullName;
-  }
-  const rawName = player.name || '';
-  const key = rawName.trim().toLowerCase();
-  if (KNOWN_FULL_NAMES[key]) return KNOWN_FULL_NAMES[key];
-  for (const [k, v] of Object.entries(KNOWN_FULL_NAMES)) {
-    if (key.includes(k) || k.includes(key)) return v;
-  }
-  return rawName;
-}
+const BATTING_FILTERS = ['Runs', 'Innings', 'Highest Score', 'Average', 'Strike Rate', '100s', '50s', 'Fastest 50', 'Fastest 100', 'Sixes', 'Fours', 'MVPs', '⭐ Ranking'];
+const BOWLING_FILTERS = ['Wickets', 'Best Bowling', 'Innings', 'Economy', 'Average', '5W Haul', 'Hat-tricks', 'Maidens', 'MVPs', '⭐ Ranking'];
+const FIELDING_FILTERS = ['Catches', 'Run Outs', 'Stumpings', 'Total Dismissals'];
 
 export default function StatsLeaderboardTab() {
   const router = useRouter();
@@ -75,52 +29,33 @@ export default function StatsLeaderboardTab() {
   const [selectedDivision, setSelectedDivision] = useState<'all' | 'international' | 'ipl'>('all');
   const [selectedFormat, setSelectedFormat] = useState<'all' | 'T20' | 'ODI'>('all');
 
-  // Auto-hiding header scroll animation
-  const scrollY = useRef(new Animated.Value(0)).current;
+  const [scrollY] = useState(() => new Animated.Value(0));
   const flatListRef = useRef<any>(null);
   const [headerHeight, setHeaderHeight] = useState(255);
 
-  const clampedScroll = useRef(
-    Animated.diffClamp(scrollY, 0, 265)
-  ).current;
+  const clampedScroll = useMemo(
+    () => Animated.diffClamp(scrollY, 0, Math.max(headerHeight, 200)),
+    [scrollY, headerHeight]
+  );
 
-  const headerTranslateY = useRef(
-    clampedScroll.interpolate({
-      inputRange: [0, 265],
-      outputRange: [0, -265],
-      extrapolate: 'clamp',
-    })
-  ).current;
+  const headerTranslateY = useMemo(
+    () =>
+      clampedScroll.interpolate({
+        inputRange: [0, Math.max(headerHeight, 200)],
+        outputRange: [0, -Math.max(headerHeight, 200)],
+        extrapolate: 'clamp',
+      }),
+    [clampedScroll, headerHeight]
+  );
 
-  const handleTabChange = (tab: 'batting' | 'bowling' | 'fielding') => {
-    setActiveTab(tab);
-    scrollY.setValue(0);
-    flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
-  };
+  const initialLb =
+    clientCache.get<{ topBatsmen: any[]; topBowlers: any[]; topFielders?: any[]; topFastestFifties?: any[]; topFastestHundreds?: any[]; topBestBowling?: any[]; topMvps?: any[] }>('leaderboard_all_all', true) ||
+    clientCache.get<any>('leaderboard_all', true);
+  const initialRank = clientCache.get<{ topBatters: any[]; topBowlers: any[]; topAllRounders: any[] }>('rankings_T20_career_recent_10', true) ||
+    clientCache.get<{ topBatters: any[]; topBowlers: any[]; topAllRounders: any[] }>('rankings_T20_career_10', true);
 
-  const handleDivisionChange = (div: 'all' | 'international' | 'ipl') => {
-    setSelectedDivision(div);
-    scrollY.setValue(0);
-    flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
-    fetchAllStats(div, selectedFormat, rankingFormat, rankingScope, rankingWindow);
-  };
-
-  const handleFormatChange = (fmt: 'all' | 'T20' | 'ODI') => {
-    setSelectedFormat(fmt);
-    if (fmt === 'T20' || fmt === 'ODI') {
-      setRankingFormat(fmt);
-    }
-    scrollY.setValue(0);
-    flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
-    fetchAllStats(selectedDivision, fmt, fmt === 'all' ? rankingFormat : fmt, rankingScope, rankingWindow);
-  };
-
-  // Initialize state with cached data if available for instant 0ms rendering
-  const initialLb = clientCache.get<{ topBatsmen: any[]; topBowlers: any[]; topFielders?: any[]; topFastestFifties?: any[]; topFastestHundreds?: any[]; topBestBowling?: any[]; topMvps?: any[] }>('leaderboard_all_all', true) || clientCache.get<any>('leaderboard_all', true);
-  const initialRec = clientCache.get<{ batting: any[]; bowling: any[]; team: any[]; rankings?: any[] }>('records_all', true);
-  const initialRank = clientCache.get<{ topBatters: any[]; topBowlers: any[]; topAllRounders: any[] }>('rankings_T20_career_10', true);
-
-  const [isLoading, setIsLoading] = useState(!initialLb && !initialRec);
+  const [isLoading, setIsLoading] = useState(!initialLb);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [leaderboard, setLeaderboard] = useState<{
     topBatsmen: any[];
     topBowlers: any[];
@@ -130,23 +65,22 @@ export default function StatsLeaderboardTab() {
     topBestBowling?: any[];
     topMvps?: any[];
   }>(
-    initialLb ? {
-      ...initialLb,
-      topFielders: initialLb.topFielders || [],
-      topFastestFifties: initialLb.topFastestFifties || [],
-      topFastestHundreds: initialLb.topFastestHundreds || [],
-      topBestBowling: initialLb.topBestBowling || []
-    } : { topBatsmen: [], topBowlers: [], topFielders: [], topFastestFifties: [], topFastestHundreds: [], topBestBowling: [], topMvps: [] }
+    initialLb
+      ? {
+          ...initialLb,
+          topBatsmen: initialLb.topBatsmen || [],
+          topBowlers: initialLb.topBowlers || [],
+          topFielders: initialLb.topFielders || [],
+          topFastestFifties: initialLb.topFastestFifties || [],
+          topFastestHundreds: initialLb.topFastestHundreds || [],
+          topBestBowling: initialLb.topBestBowling || [],
+        }
+      : { topBatsmen: [], topBowlers: [], topFielders: [], topFastestFifties: [], topFastestHundreds: [], topBestBowling: [], topMvps: [] }
   );
-  const [records, setRecords] = useState<{ batting: any[]; bowling: any[]; team: any[]; rankings?: any[] }>(
-    initialRec || { batting: [], bowling: [], team: [], rankings: [] }
-  );
-  const [recordsCategory, setRecordsCategory] = useState<'all' | 'rankings' | 'batting' | 'bowling' | 'team'>('all');
 
-  // ICC Rankings State
   const [rankingFormat, setRankingFormat] = useState<'T20' | 'ODI' | 'Test'>('T20');
   const [rankingCategory, setRankingCategory] = useState<'batters' | 'bowlers' | 'all-rounders'>('batters');
-  const [rankingScope, setRankingScope] = useState<'career' | 'tournament'>('career');
+  const [rankingScope] = useState<'career' | 'tournament'>('career');
   const [rankingWindow, setRankingWindow] = useState<'recent' | 'all'>('recent');
   const [rankings, setRankings] = useState<{ topBatters: any[]; topBowlers: any[]; topAllRounders: any[] }>(
     initialRank || { topBatters: [], topBowlers: [], topAllRounders: [] }
@@ -156,94 +90,84 @@ export default function StatsLeaderboardTab() {
   const [bowlingSort, setBowlingSort] = useState('Wickets');
   const [fieldingSort, setFieldingSort] = useState('Catches');
   const [refreshing, setRefreshing] = useState(false);
-  
-  const battingFilters = ['Runs', 'Innings', 'Highest Score', 'Average', 'Strike Rate', '100s', '50s', 'Fastest 50', 'Fastest 100', 'Sixes', 'Fours', 'MVPs', '⭐ Ranking'];
-  const bowlingFilters = ['Wickets', 'Best Bowling', 'Innings', 'Economy', 'Average', '5W Haul', 'Hat-tricks', 'Maidens', 'MVPs', '⭐ Ranking'];
-  const fieldingFilters = ['Catches', 'Run Outs', 'Stumpings', 'Total Dismissals'];
 
-  const fetchRankingsData = async (fmt = rankingFormat, scp = rankingScope, win = rankingWindow) => {
+  const requestSeqRef = useRef(0);
+  const rankingsSeqRef = useRef(0);
+
+  const handleTabChange = useCallback((tab: 'batting' | 'bowling' | 'fielding') => {
+    setActiveTab(tab);
+    scrollY.setValue(0);
+    flatListRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+  }, [scrollY]);
+
+  const handleDivisionChange = useCallback((div: 'all' | 'international' | 'ipl') => {
+    setSelectedDivision(div);
+    scrollY.setValue(0);
+    flatListRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+  }, [scrollY]);
+
+  const handleFormatChange = useCallback((fmt: 'all' | 'T20' | 'ODI') => {
+    setSelectedFormat(fmt);
+    if (fmt === 'T20' || fmt === 'ODI') {
+      setRankingFormat(fmt);
+    }
+    scrollY.setValue(0);
+    flatListRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+  }, [scrollY]);
+
+  const fetchRankingsData = useCallback(async (fmt: string, scp: string, win: string) => {
+    const seq = ++rankingsSeqRef.current;
     const rkKey = `rankings_${fmt}_${scp}_${win}_10`;
     let cached = clientCache.get<any>(rkKey, true);
     if (!cached) {
       cached = await clientCache.getAsync<any>(rkKey, true);
     }
+    if (seq !== rankingsSeqRef.current) return;
     if (cached) {
       setRankings(cached);
     }
     try {
       const res = await api.get(`/players/rankings?format=${fmt}&scope=${scp}&window=${win}&limit=10`);
+      if (seq !== rankingsSeqRef.current) return;
       if (res?.data?.success) {
         setRankings(res.data.data);
         clientCache.set(rkKey, res.data.data);
       }
     } catch (err) {
-      console.error('Error fetching rankings:', err);
+      if (seq === rankingsSeqRef.current) {
+        console.error('Error fetching rankings:', err);
+      }
     }
-  };
+  }, []);
 
-  const handleManualRefresh = async () => {
-    setRefreshing(true);
-    clientCache.clear();
-    try {
-      const [lbRes, recRes, rankRes] = await Promise.allSettled([
-        api.get(`/players/leaderboard?division=${selectedDivision}&format=${selectedFormat}`),
-        api.get(`/players/records?division=${selectedDivision}`),
-        api.get(`/players/rankings?format=${rankingFormat}&scope=${rankingScope}&window=${rankingWindow}&limit=10`)
-      ]);
-      if (lbRes.status === 'fulfilled' && lbRes.value?.data?.success) {
-        setLeaderboard(lbRes.value.data.data);
-        clientCache.set(`leaderboard_${selectedDivision}_${selectedFormat}`, lbRes.value.data.data);
-      }
-      if (recRes.status === 'fulfilled' && recRes.value?.data?.success) {
-        setRecords(recRes.value.data.data);
-        clientCache.set(`records_${selectedDivision}`, recRes.value.data.data);
-      }
-      if (rankRes.status === 'fulfilled' && rankRes.value?.data?.success) {
-        setRankings(rankRes.value.data.data);
-        clientCache.set(`rankings_${rankingFormat}_${rankingScope}_${rankingWindow}_10`, rankRes.value.data.data);
-      }
-    } catch (err) {
-      console.error('Error refreshing stats:', err);
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const fetchAllStats = async (
-    division = selectedDivision,
-    format = selectedFormat,
-    fmt = rankingFormat,
-    scp = rankingScope,
-    win = rankingWindow
+  const fetchAllStats = useCallback(async (
+    division: 'all' | 'international' | 'ipl',
+    format: 'all' | 'T20' | 'ODI',
+    fmt: string,
+    scp: string,
+    win: string,
+    forceNetwork = false
   ) => {
+    const seq = ++requestSeqRef.current;
     const lKey = `leaderboard_${division}_${format}`;
-    const rKey = `records_${division}`;
     const rkKey = `rankings_${fmt}_${scp}_${win}_10`;
 
-    // 1. Check synchronous RAM cache first
-    let cachedLb = clientCache.get<any>(lKey, true);
-    let cachedRec = clientCache.get<any>(rKey, true);
-    let cachedRank = clientCache.get<any>(rkKey, true);
+    let cachedLb = forceNetwork ? null : clientCache.get<any>(lKey, true);
+    let cachedRank = forceNetwork ? null : clientCache.get<any>(rkKey, true);
 
     if (cachedLb) setLeaderboard(cachedLb);
-    if (cachedRec) setRecords(cachedRec);
     if (cachedRank) setRankings(cachedRank);
 
-    // 2. If RAM was empty (e.g. cold start after app kill), load from AsyncStorage disk
-    if (!cachedLb || !cachedRec || !cachedRank) {
-      const [diskLb, diskRec, diskRank] = await Promise.all([
+    if (!forceNetwork && (!cachedLb || !cachedRank)) {
+      const [diskLb, diskRank] = await Promise.all([
         cachedLb ? Promise.resolve(cachedLb) : clientCache.getAsync<any>(lKey, true),
-        cachedRec ? Promise.resolve(cachedRec) : clientCache.getAsync<any>(rKey, true),
         cachedRank ? Promise.resolve(cachedRank) : clientCache.getAsync<any>(rkKey, true),
       ]);
+      if (seq !== requestSeqRef.current) return;
 
       if (diskLb) {
         cachedLb = diskLb;
         setLeaderboard(diskLb);
-      }
-      if (diskRec) {
-        cachedRec = diskRec;
-        setRecords(diskRec);
       }
       if (diskRank) {
         cachedRank = diskRank;
@@ -251,75 +175,82 @@ export default function StatsLeaderboardTab() {
       }
     }
 
-    // Only show full-screen loader if zero data is in storage
-    if (!cachedLb && !cachedRec && !cachedRank) {
+    if (!cachedLb && !forceNetwork) {
       setIsLoading(true);
     } else {
       setIsLoading(false);
     }
+    setErrorMsg(null);
 
-    // 3. Trigger network update in background & persist fresh data to AsyncStorage
     try {
-      const [lbRes, recRes, rankRes] = await Promise.allSettled([
+      const [lbRes, rankRes] = await Promise.allSettled([
         api.get(`/players/leaderboard?division=${division}&format=${format}`),
-        api.get(`/players/records?division=${division}`),
-        api.get(`/players/rankings?format=${fmt}&scope=${scp}&window=${win}&limit=10`)
+        api.get(`/players/rankings?format=${fmt}&scope=${scp}&window=${win}&limit=10`),
       ]);
+      if (seq !== requestSeqRef.current) return;
+
       if (lbRes.status === 'fulfilled' && lbRes.value?.data?.success) {
         setLeaderboard(lbRes.value.data.data);
         clientCache.set(lKey, lbRes.value.data.data);
+      } else if (lbRes.status === 'rejected' && !cachedLb) {
+        setErrorMsg(lbRes.reason?.response?.data?.message || 'Unable to load leaderboard stats.');
       }
-      if (recRes.status === 'fulfilled' && recRes.value?.data?.success) {
-        setRecords(recRes.value.data.data);
-        clientCache.set(rKey, recRes.value.data.data);
-      }
+
       if (rankRes.status === 'fulfilled' && rankRes.value?.data?.success) {
         setRankings(rankRes.value.data.data);
         clientCache.set(rkKey, rankRes.value.data.data);
       }
-    } catch (err) {
-      console.error('Error fetching stats and records:', err);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      if (!cachedLb) {
+        setErrorMsg(err?.response?.data?.message || 'Unable to load stats.');
+      }
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      fetchAllStats(selectedDivision, selectedFormat, rankingFormat, rankingScope, rankingWindow);
-    }, [selectedDivision, selectedFormat, rankingFormat, rankingScope, rankingWindow])
+      fetchAllStats(selectedDivision, selectedFormat, rankingFormat, rankingScope, rankingWindow, false);
+    }, [fetchAllStats, rankingFormat, rankingScope, rankingWindow, selectedDivision, selectedFormat])
   );
 
-  const resolveDisplayTeam = (player: any, rawTeam: any, division: string) => {
+  const handleManualRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await clientCache.invalidateStatsCaches();
+    await fetchAllStats(selectedDivision, selectedFormat, rankingFormat, rankingScope, rankingWindow, true);
+  }, [fetchAllStats, rankingFormat, rankingScope, rankingWindow, selectedDivision, selectedFormat]);
+
+  const resolveDisplayTeam = useCallback((player: any, rawTeam: any, division: string) => {
     const pName = (player?.name || '').toLowerCase();
     const isIndian = [
       'sharma', 'yadav', 'samson', 'gill', 'gaikwad', 'pandya',
       'bumrah', 'siraj', 'patel', 'arshdeep', 'kohli', 'rahul',
-      'pant', 'chahal', 'dube', 'iyer', 'jaiswal', 'singh', 'rinku'
-    ].some(sub => pName.includes(sub));
+      'pant', 'chahal', 'dube', 'iyer', 'jaiswal', 'singh', 'rinku',
+    ].some((sub) => pName.includes(sub));
 
     if (division === 'ipl') {
-      if (rawTeam && (rawTeam.teamId?.startsWith('IPL_') || rawTeam.shortName?.length <= 4)) {
-        return rawTeam;
-      }
       return rawTeam;
     }
 
-    // In International or All division:
     if (isIndian) {
       return {
         name: 'India',
         shortName: 'IND',
         flag: '🇮🇳',
         color: '#0078FF',
-        teamId: 'INT_IND'
+        teamId: 'INT_IND',
       };
     }
 
     const isSouthAfrican = [
       'ferreira', 'naicker', 'marco', 'kg', 'khoza', 'klaasen',
-      'de kock', 'rabada', 'miller', 'bavuma', 'nortje', 'stubbs'
-    ].some(sub => pName.includes(sub));
+      'de kock', 'rabada', 'miller', 'bavuma', 'nortje', 'stubbs',
+    ].some((sub) => pName.includes(sub));
 
     if (isSouthAfrican) {
       return {
@@ -327,42 +258,34 @@ export default function StatsLeaderboardTab() {
         shortName: 'SA',
         flag: '🇿🇦',
         color: '#007A3D',
-        teamId: 'INT_RSA'
+        teamId: 'INT_RSA',
       };
     }
 
     return rawTeam;
-  };
+  }, []);
 
-  const handlePlayerPress = (item: any) => {
-    const pId =
-      item?.playerProfileId ||
-      item?.playerId?._id ||
-      item?._id ||
-      item?.id ||
-      (typeof item?.playerId === 'string' ? item.playerId : null) ||
-      (item?.playerId && typeof item.playerId === 'object' && item.playerId.toString && item.playerId.toString() !== '[object Object]' ? item.playerId.toString() : null);
+  const handlePlayerPress = useCallback((item: any) => {
+    const pId = extractPlayerRouteId(item);
     if (pId) {
-      router.push({ pathname: '/player-career', params: { id: pId.toString() } });
+      router.push({ pathname: '/player-career', params: { id: pId } });
     }
-  };
+  }, [router]);
 
-  const renderBattingItem = ({ item, index }: any) => {
+  const renderBattingItem = useCallback(({ item, index }: { item: any; index: number }) => {
     const isFastestInnings = battingSort === 'Fastest 50' || battingSort === 'Fastest 100';
     const player = item.playerId || { name: item.playerName || 'Unknown Player' };
-    const stats = item.batting;
+    const stats = item.batting || {};
+    const runs = stats.runs || 0;
+    const balls = stats.balls || 0;
     const team = resolveDisplayTeam(player, item.team, selectedDivision);
-    const strikeRate = stats.balls > 0 ? ((stats.runs / stats.balls) * 100).toFixed(1) : '0.0';
+    const strikeRate = calcStrikeRate(runs, balls);
     const inningsCount = stats.innings !== undefined ? stats.innings : (stats.matches || 1);
-    const outs = Math.max(0, inningsCount - (stats.notOuts || 0));
-    const average = outs > 0 ? (stats.runs / outs).toFixed(1) : stats.runs.toString();
+    const average = calcBattingAvg(runs, inningsCount, stats.notOuts || 0);
     const displayName = getDisplayPlayerName(player);
 
     const opponent = item.opponent ? resolveDisplayTeam(null, item.opponent, selectedDivision) : null;
-    const formattedDate = item.date
-      ? new Date(item.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-      : null;
-
+    const formattedDate = item.date ? formatMatchDate(item.date, '') : '';
     const rankColor = index === 0 ? '#F59E0B' : index === 1 ? '#94A3B8' : index === 2 ? '#D97706' : colors.primary;
 
     return (
@@ -398,7 +321,7 @@ export default function StatsLeaderboardTab() {
               {isFastestInnings ? (
                 <>
                   <Text style={[styles.subText, { color: colors.textMuted }]} numberOfLines={1}>
-                    Score: <Text style={{ color: colors.text, fontWeight: '700' }}>{stats.runs} ({stats.balls}b)</Text> • {stats.fours || 0}x4, {stats.sixes || 0}x6 • SR {strikeRate}
+                    Score: <Text style={{ color: colors.text, fontWeight: '700' }}>{runs} ({balls}b)</Text> • {stats.fours || 0}x4, {stats.sixes || 0}x6 • SR {strikeRate}
                   </Text>
                   <Text style={[styles.matchDateText, { color: colors.textMuted }]} numberOfLines={1}>
                     {opponent ? `vs ${opponent.shortName || opponent.name} • ` : ''}
@@ -408,7 +331,7 @@ export default function StatsLeaderboardTab() {
               ) : (
                 <>
                   <Text style={[styles.subText, { color: colors.textMuted }]}>
-                    Inn: <Text style={{ color: colors.text, fontWeight: '700' }}>{stats.innings ?? stats.matches ?? 0}</Text> | Runs: <Text style={{ color: colors.text, fontWeight: '700' }}>{stats.runs}</Text> | HS: <Text style={{ color: colors.primary, fontWeight: '700' }}>{stats.highestScore || 0}</Text> | SR: {strikeRate}
+                    Inn: <Text style={{ color: colors.text, fontWeight: '700' }}>{stats.innings ?? stats.matches ?? 0}</Text> | Runs: <Text style={{ color: colors.text, fontWeight: '700' }}>{runs}</Text> | HS: <Text style={{ color: colors.primary, fontWeight: '700' }}>{stats.highestScore || 0}</Text> | SR: {strikeRate}
                   </Text>
                   <Text style={[styles.matchDateText, { color: colors.textMuted }]}>
                     Avg: {average} | 100s: {stats.hundreds || 0} | 50s: {stats.fifties || 0}
@@ -424,14 +347,14 @@ export default function StatsLeaderboardTab() {
                  battingSort === 'Average' ? average :
                  battingSort === 'Strike Rate' ? strikeRate :
                  battingSort === 'Highest Score' ? (stats.highestScore || 0) :
-                 battingSort === 'Sixes' ? stats.sixes :
-                 battingSort === 'Fours' ? stats.fours :
-                 battingSort === '50s' ? stats.fifties :
-                 battingSort === '100s' ? stats.hundreds :
+                 battingSort === 'Sixes' ? (stats.sixes || 0) :
+                 battingSort === 'Fours' ? (stats.fours || 0) :
+                 battingSort === '50s' ? (stats.fifties || 0) :
+                 battingSort === '100s' ? (stats.hundreds || 0) :
                  battingSort === 'Fastest 50' ? (stats.fastestFifty ? `${stats.fastestFifty}b` : '—') :
                  battingSort === 'Fastest 100' ? (stats.fastestHundred ? `${stats.fastestHundred}b` : '—') :
                  battingSort === 'MVPs' ? (item.mvps || 0) :
-                 stats.runs}
+                 runs}
               </Text>
               <Text style={[styles.statLabel, { color: colors.textMuted }]}>
                 {battingSort === 'Innings' ? 'Innings' :
@@ -449,20 +372,23 @@ export default function StatsLeaderboardTab() {
         </Card>
       </TouchableOpacity>
     );
-  };
+  }, [battingSort, colors, handlePlayerPress, resolveDisplayTeam, selectedDivision]);
 
-  const renderBowlingItem = ({ item, index }: any) => {
+  const renderBowlingItem = useCallback(({ item, index }: { item: any; index: number }) => {
     const player = item.playerId || { name: item.playerName || 'Unknown Player' };
     const stats = item.bowling || {};
+    const wickets = stats.wickets || 0;
+    const runsConceded = stats.runsConceded || 0;
+    const overs = stats.overs || 0;
     const team = resolveDisplayTeam(player, item.team, selectedDivision);
-    const economy = stats.overs > 0 ? (stats.runsConceded / stats.overs).toFixed(2) : '0.00';
-    const average = stats.wickets > 0 ? (stats.runsConceded / stats.wickets).toFixed(1) : '0.0';
+    const economy = calcEconomy(runsConceded, overs);
+    const average = wickets > 0 ? (runsConceded / wickets).toFixed(1) : '0.0';
     const displayName = getDisplayPlayerName(player);
     const rankColor = index === 0 ? '#F59E0B' : index === 1 ? '#94A3B8' : index === 2 ? '#D97706' : colors.primary;
     const isMatchSpell = item.isMatchSpell || (bowlingSort === 'Best Bowling' && (item.opponent || item.date));
     const opponent = item.opponent;
-    const formattedDate = item.date ? new Date(item.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
-    const bestBowlingStr = stats.bestBowling ? `${stats.bestBowling.wickets || 0}/${stats.bestBowling.runs || 0}` : `${stats.wickets || 0}/${stats.runsConceded || 0}`;
+    const formattedDate = item.date ? formatMatchDate(item.date, '') : '';
+    const bestBowlingStr = stats.bestBowling ? `${stats.bestBowling.wickets || 0}/${stats.bestBowling.runs || 0}` : `${wickets}/${runsConceded}`;
 
     return (
       <TouchableOpacity activeOpacity={0.7} onPress={() => handlePlayerPress(item)}>
@@ -497,7 +423,7 @@ export default function StatsLeaderboardTab() {
               {isMatchSpell ? (
                 <>
                   <Text style={[styles.subText, { color: colors.textMuted }]} numberOfLines={1}>
-                    Spell: <Text style={{ color: colors.text, fontWeight: '700' }}>{stats.wickets}/{stats.runsConceded}</Text> ({stats.overs} ov) • Econ {economy}{stats.maidens > 0 ? ` • ${stats.maidens}M` : ''}
+                    Spell: <Text style={{ color: colors.text, fontWeight: '700' }}>{wickets}/{runsConceded}</Text> ({overs} ov) • Econ {economy}{(stats.maidens || 0) > 0 ? ` • ${stats.maidens}M` : ''}
                   </Text>
                   <Text style={[styles.matchDateText, { color: colors.textMuted }]} numberOfLines={1}>
                     {opponent ? `vs ${opponent.shortName || opponent.name} • ` : ''}
@@ -510,7 +436,7 @@ export default function StatsLeaderboardTab() {
                     Inn: <Text style={{ color: colors.text, fontWeight: '700' }}>{stats.innings ?? 0}</Text> | BBI: <Text style={{ color: colors.primary, fontWeight: '700' }}>{bestBowlingStr}</Text> | Econ: <Text style={{ color: colors.text, fontWeight: '700' }}>{economy}</Text>
                   </Text>
                   <Text style={[styles.matchDateText, { color: colors.textMuted }]}>
-                    Avg: {average} | Overs: {stats.overs} | Runs: {stats.runsConceded}
+                    Avg: {average} | Overs: {overs} | Runs: {runsConceded}
                     {((stats.fiveWickets || 0) > 0 || (stats.hattricks || 0) > 0) ? (
                       ` | ${stats.fiveWickets || 0}x5W${(stats.hattricks || 0) > 0 ? `, ${stats.hattricks}x🎩` : ''}`
                     ) : ''}
@@ -520,7 +446,7 @@ export default function StatsLeaderboardTab() {
             </View>
             <View style={styles.statsRight}>
               <Text style={[styles.mainStat, (bowlingSort === 'MVPs' || bowlingSort === '5W Haul' || bowlingSort === 'Hat-tricks' || bowlingSort === 'Best Bowling') ? { color: '#F59E0B' } : { color: colors.text }]}>
-                {bowlingSort === 'Best Bowling' ? (isMatchSpell ? `${stats.wickets}/${stats.runsConceded}` : bestBowlingStr) :
+                {bowlingSort === 'Best Bowling' ? (isMatchSpell ? `${wickets}/${runsConceded}` : bestBowlingStr) :
                  bowlingSort === 'Innings' ? (stats.innings ?? 0) :
                  bowlingSort === 'Economy' ? economy :
                  bowlingSort === 'Average' ? average :
@@ -528,7 +454,7 @@ export default function StatsLeaderboardTab() {
                  bowlingSort === 'Hat-tricks' ? (stats.hattricks || 0) :
                  bowlingSort === 'Maidens' ? (stats.maidens || 0) :
                  bowlingSort === 'MVPs' ? (item.mvps || 0) :
-                 stats.wickets}
+                 wickets}
               </Text>
               <Text style={[styles.statLabel, { color: colors.textMuted }]}>
                 {bowlingSort === 'Best Bowling' ? 'Figures' :
@@ -547,9 +473,9 @@ export default function StatsLeaderboardTab() {
         </Card>
       </TouchableOpacity>
     );
-  };
+  }, [bowlingSort, colors, handlePlayerPress, resolveDisplayTeam, selectedDivision]);
 
-  const renderFieldingItem = ({ item, index }: { item: any; index: number }) => {
+  const renderFieldingItem = useCallback(({ item, index }: { item: any; index: number }) => {
     const player = item.playerId || {};
     const stats = item.fielding || {};
     const displayName = getDisplayPlayerName(player);
@@ -561,7 +487,7 @@ export default function StatsLeaderboardTab() {
     const rankColor = index === 0 ? '#F59E0B' : index === 1 ? '#94A3B8' : index === 2 ? '#D97706' : '#10B981';
 
     return (
-      <TouchableOpacity activeOpacity={0.7} onPress={() => handlePlayerPress(item.playerId)}>
+      <TouchableOpacity activeOpacity={0.7} onPress={() => handlePlayerPress(item)}>
         <Card style={styles.card}>
           <View style={styles.row}>
             <Text style={[styles.rank, { color: rankColor }]}>#{index + 1}</Text>
@@ -604,10 +530,7 @@ export default function StatsLeaderboardTab() {
                  totalDismissals}
               </Text>
               <Text style={[styles.statLabel, { color: colors.textMuted }]}>
-                {fieldingSort === 'Total Dismissals' ? 'Dismissals' :
-                 fieldingSort === 'Catches' ? 'Catches' :
-                 fieldingSort === 'Run Outs' ? 'Run Outs' :
-                 fieldingSort === 'Stumpings' ? 'Stumpings' : fieldingSort}
+                {fieldingSort === 'Total Dismissals' ? 'Dismissals' : fieldingSort}
               </Text>
             </View>
             <Text style={[styles.chevron, { color: colors.textMuted }]}>›</Text>
@@ -615,157 +538,26 @@ export default function StatsLeaderboardTab() {
         </Card>
       </TouchableOpacity>
     );
-  };
+  }, [colors, fieldingSort, handlePlayerPress, resolveDisplayTeam, selectedDivision]);
 
-  const renderRecordCard = ({ item }: { item: any }) => {
-    const isPlayerRecord = !!item.player;
-    const displayName = isPlayerRecord ? getDisplayPlayerName(item.player) : null;
-    const formattedDate = item.date
-      ? new Date(item.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-      : null;
-
-    return (
-      <TouchableOpacity
-        activeOpacity={isPlayerRecord ? 0.7 : 1}
-        onPress={() => isPlayerRecord && handlePlayerPress(item.player)}
-        disabled={!isPlayerRecord}
-      >
-        <Card
-          style={[
-            styles.recordCard,
-            {
-              borderColor: isDarkMode ? 'rgba(245, 158, 11, 0.28)' : 'rgba(245, 158, 11, 0.4)',
-              backgroundColor: isDarkMode ? '#141824' : '#FFFFFF',
-            },
-          ]}
-        >
-          {/* Record Header: Badge & Date */}
-          <View style={styles.recordHeaderRow}>
-            <View style={styles.recordTagContainer}>
-              <Text style={styles.recordBadgeText}>{item.badge || '🏆 RECORD'}</Text>
-            </View>
-            <Text style={[styles.recordDateText, { color: colors.textMuted }]}>
-              {formattedDate ? `📅 ${formattedDate}` : '⭐ All-Time Record'}
-            </Text>
-          </View>
-
-          {/* Record Title */}
-          <Text style={[styles.recordTitle, { color: colors.text }]}>{item.title}</Text>
-
-          {/* Hero Stat Box */}
-          <View
-            style={[
-              styles.recordStatBox,
-              {
-                backgroundColor: isDarkMode ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.1)',
-                borderColor: 'rgba(245, 158, 11, 0.25)',
-              },
-            ]}
-          >
-            <Text style={styles.recordHeroValue}>{item.statValue}</Text>
-            <Text style={[styles.recordHeroLabel, { color: colors.textMuted }]}>{item.statLabel}</Text>
-          </View>
-
-          {/* Record Holder Row */}
-          <View style={styles.recordHolderRow}>
-            {isPlayerRecord && (
-              <Avatar name={displayName || item.player.name} size={40} style={{ marginRight: 10 }} />
-            )}
-
-            <View style={{ flex: 1 }}>
-              <View style={styles.recordHolderNameRow}>
-                {isPlayerRecord && (
-                  <Text style={[styles.recordHolderName, { color: colors.text }]} numberOfLines={1}>
-                    {displayName}
-                  </Text>
-                )}
-
-                {item.team ? (
-                  <View
-                    style={[
-                      styles.teamBadge,
-                      {
-                        backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.06)',
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <TeamLogo
-                      shortName={item.team.shortName}
-                      teamName={item.team.name}
-                      teamId={item.team.teamId}
-                      playerName={displayName || ''}
-                      logoUrl={item.team.logo}
-                      fallbackEmoji={item.team.flag}
-                      size={16}
-                    />
-                    <Text style={[styles.teamBadgeText, { color: item.team.color || colors.text }]}>
-                      {item.team.shortName || item.team.name}
-                    </Text>
-                  </View>
-                ) : null}
-
-                {item.opponent ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>vs</Text>
-                    <View
-                      style={[
-                        styles.teamBadge,
-                        {
-                          backgroundColor: colors.surfaceLighter || 'rgba(255,255,255,0.06)',
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <TeamLogo
-                        shortName={item.opponent.shortName}
-                        teamName={item.opponent.name}
-                        teamId={item.opponent.teamId}
-                        logoUrl={item.opponent.logo}
-                        fallbackEmoji={item.opponent.flag}
-                        size={16}
-                      />
-                      <Text style={[styles.teamBadgeText, { color: item.opponent.color || colors.text }]}>
-                        {item.opponent.shortName || item.opponent.name}
-                      </Text>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              {item.details ? (
-                <Text style={[styles.recordDetailsText, { color: colors.textMuted }]} numberOfLines={2}>
-                  {item.details}
-                </Text>
-              ) : null}
-            </View>
-
-            {isPlayerRecord && (
-              <Text style={[styles.chevron, { color: colors.textMuted }]}>›</Text>
-            )}
-          </View>
-        </Card>
-      </TouchableOpacity>
-    );
-  };
-
-  const getRankingsData = () => {
+  const rankingsListData = useMemo(() => {
     if (rankingCategory === 'all-rounders') {
-      return (rankings.topAllRounders || []).filter((p: any) => !/bumrah|siraj/i.test(p.playerName || ''));
+      return rankings.topAllRounders || [];
     }
-    if (rankingCategory === 'bowlers' || (activeTab === 'bowling' && rankingCategory !== 'batters')) return rankings.topBowlers || [];
+    if (rankingCategory === 'bowlers' || (activeTab === 'bowling' && rankingCategory !== 'batters')) {
+      return rankings.topBowlers || [];
+    }
     return rankings.topBatters || [];
-  };
+  }, [activeTab, rankingCategory, rankings]);
 
-  const renderRankingCard = ({ item, index }: any) => {
+  const renderRankingCard = useCallback(({ item, index }: { item: any; index: number }) => {
     const isGold = index === 0;
     const isSilver = index === 1;
     const isBronze = index === 2;
 
     const rankBadgeColor = isGold ? '#F59E0B' : isSilver ? '#94A3B8' : isBronze ? '#D97706' : colors.primary;
     const rankLabel = isGold ? '👑 #1' : isSilver ? '🥈 #2' : isBronze ? '🥉 #3' : `#${index + 1}`;
-
-    const displayName = KNOWN_FULL_NAMES[(item.playerName || '').toLowerCase()] || item.playerName || 'Player';
+    const displayName = getDisplayPlayerName({ name: item.playerName });
 
     return (
       <TouchableOpacity activeOpacity={0.7} onPress={() => handlePlayerPress(item)}>
@@ -780,7 +572,6 @@ export default function StatsLeaderboardTab() {
           ]}
         >
           <View style={styles.row}>
-            {/* Rank Badge + Trend */}
             <View style={{ alignItems: 'center', minWidth: 46, marginRight: 6 }}>
               <Text style={{ fontSize: 13, fontWeight: '900', color: rankBadgeColor }}>
                 {rankLabel}
@@ -835,7 +626,6 @@ export default function StatsLeaderboardTab() {
                 </Text>
               </View>
 
-              {/* Batting Ranking Stats */}
               {rankingCategory === 'batters' && item.stats && (
                 <>
                   <Text style={[styles.subText, { color: colors.textMuted }]}>
@@ -847,7 +637,6 @@ export default function StatsLeaderboardTab() {
                 </>
               )}
 
-              {/* Bowling Ranking Stats */}
               {rankingCategory === 'bowlers' && item.stats && (
                 <>
                   <Text style={[styles.subText, { color: colors.textMuted }]}>
@@ -859,7 +648,6 @@ export default function StatsLeaderboardTab() {
                 </>
               )}
 
-              {/* All-Rounder Ranking Stats */}
               {rankingCategory === 'all-rounders' && item.stats && (
                 <>
                   <Text style={[styles.subText, { color: colors.textMuted }]}>
@@ -872,52 +660,25 @@ export default function StatsLeaderboardTab() {
               )}
             </View>
 
-            {/* Rating Points Badge */}
             <View style={[styles.statsRight, { minWidth: 62, alignItems: 'flex-end' }]}>
               <View
                 style={{
-                  backgroundColor: isGold
-                    ? 'rgba(245, 158, 11, 0.15)'
-                    : 'rgba(59, 130, 246, 0.12)',
+                  backgroundColor: isGold ? 'rgba(245, 158, 11, 0.15)' : 'rgba(59, 130, 246, 0.12)',
                   paddingHorizontal: 8,
                   paddingVertical: 3,
                   borderRadius: 8,
                   borderWidth: 1,
-                  borderColor: isGold
-                    ? 'rgba(245, 158, 11, 0.4)'
-                    : 'rgba(59, 130, 246, 0.25)',
+                  borderColor: isGold ? 'rgba(245, 158, 11, 0.4)' : 'rgba(59, 130, 246, 0.25)',
                 }}
               >
-                <Text
-                  style={{
-                    fontSize: 15,
-                    fontWeight: '900',
-                    color: isGold ? '#F59E0B' : colors.primary,
-                  }}
-                >
+                <Text style={{ fontSize: 15, fontWeight: '900', color: isGold ? '#F59E0B' : colors.primary }}>
                   {item.rating || item.rawRating || 0}
                 </Text>
               </View>
-              <Text
-                style={{
-                  fontSize: 9,
-                  fontWeight: '800',
-                  color: colors.textMuted,
-                  marginTop: 2,
-                  letterSpacing: 0.5,
-                }}
-              >
+              <Text style={{ fontSize: 9, fontWeight: '800', color: colors.textMuted, marginTop: 2, letterSpacing: 0.5 }}>
                 RATING
               </Text>
-              <Text
-                style={{
-                  fontSize: 8,
-                  fontWeight: '800',
-                  color: rankingWindow === 'recent' ? '#10B981' : '#8B5CF6',
-                  marginTop: 1,
-                  letterSpacing: 0.3,
-                }}
-              >
+              <Text style={{ fontSize: 8, fontWeight: '800', color: rankingWindow === 'recent' ? '#10B981' : '#8B5CF6', marginTop: 1, letterSpacing: 0.3 }}>
                 {rankingWindow === 'recent' ? 'FORM (20M)' : 'CAREER'}
               </Text>
             </View>
@@ -927,9 +688,9 @@ export default function StatsLeaderboardTab() {
         </Card>
       </TouchableOpacity>
     );
-  };
+  }, [colors, handlePlayerPress, isDarkMode, rankingCategory, rankingWindow]);
 
-  const getSortedData = () => {
+  const sortedLeaderboardData = useMemo(() => {
     if (activeTab === 'batting') {
       if (battingSort === 'Fastest 50') {
         return (leaderboard.topFastestFifties || []).slice(0, 15);
@@ -937,32 +698,33 @@ export default function StatsLeaderboardTab() {
       if (battingSort === 'Fastest 100') {
         return (leaderboard.topFastestHundreds || []).slice(0, 15);
       }
-      let data = [...leaderboard.topBatsmen];
+      const data = [...(leaderboard.topBatsmen || [])];
       return data.sort((a, b) => {
         const statsA = a.batting || {};
         const statsB = b.batting || {};
-        
-        const srA = statsA.balls > 0 ? (statsA.runs / statsA.balls) * 100 : 0;
-        const srB = statsB.balls > 0 ? (statsB.runs / statsB.balls) * 100 : 0;
-        
+        const runsA = statsA.runs || 0;
+        const runsB = statsB.runs || 0;
+        const ballsA = statsA.balls || 0;
+        const ballsB = statsB.balls || 0;
+        const srA = ballsA > 0 ? (runsA / ballsA) * 100 : 0;
+        const srB = ballsB > 0 ? (runsB / ballsB) * 100 : 0;
         const inngsA = statsA.innings !== undefined ? statsA.innings : (statsA.matches || 1);
         const outsA = Math.max(0, inngsA - (statsA.notOuts || 0));
-        const avgA = outsA > 0 ? statsA.runs / outsA : statsA.runs;
-        
+        const avgA = outsA > 0 ? runsA / outsA : runsA;
         const inngsB = statsB.innings !== undefined ? statsB.innings : (statsB.matches || 1);
         const outsB = Math.max(0, inngsB - (statsB.notOuts || 0));
-        const avgB = outsB > 0 ? statsB.runs / outsB : statsB.runs;
+        const avgB = outsB > 0 ? runsB / outsB : runsB;
 
-        switch(battingSort) {
-          case 'Runs': return statsB.runs - statsA.runs;
-          case 'Innings': return ((statsB.innings ?? statsB.matches ?? 0) - (statsA.innings ?? statsA.matches ?? 0)) || (statsB.runs - statsA.runs);
+        switch (battingSort) {
+          case 'Runs': return runsB - runsA;
+          case 'Innings': return ((statsB.innings ?? statsB.matches ?? 0) - (statsA.innings ?? statsA.matches ?? 0)) || (runsB - runsA);
           case 'Average': return avgB - avgA;
           case 'Strike Rate': return srB - srA;
           case 'Highest Score': return (statsB.highestScore || 0) - (statsA.highestScore || 0);
-          case 'Sixes': return statsB.sixes - statsA.sixes;
-          case 'Fours': return statsB.fours - statsA.fours;
-          case '50s': return statsB.fifties - statsA.fifties;
-          case '100s': return statsB.hundreds - statsA.hundreds;
+          case 'Sixes': return (statsB.sixes || 0) - (statsA.sixes || 0);
+          case 'Fours': return (statsB.fours || 0) - (statsA.fours || 0);
+          case '50s': return (statsB.fifties || 0) - (statsA.fifties || 0);
+          case '100s': return (statsB.hundreds || 0) - (statsA.hundreds || 0);
           case 'Fastest 50': {
             const valA = statsA.fastestFifty && statsA.fastestFifty > 0 ? statsA.fastestFifty : 999999;
             const valB = statsB.fastestFifty && statsB.fastestFifty > 0 ? statsB.fastestFifty : 999999;
@@ -975,29 +737,31 @@ export default function StatsLeaderboardTab() {
             if (valA !== valB) return valA - valB;
             return (statsB.hundreds || 0) - (statsA.hundreds || 0);
           }
-          case 'MVPs': return (b.mvps || 0) - (a.mvps || 0) || ((statsB.runs || 0) - (statsA.runs || 0));
-          default: return statsB.runs - statsA.runs;
+          case 'MVPs': return (b.mvps || 0) - (a.mvps || 0) || (runsB - runsA);
+          default: return runsB - runsA;
         }
       });
     } else if (activeTab === 'bowling') {
-      if (bowlingSort === 'Best Bowling') {
-        if (leaderboard.topBestBowling && leaderboard.topBestBowling.length > 0) {
-          return leaderboard.topBestBowling.slice(0, 10);
-        }
+      if (bowlingSort === 'Best Bowling' && leaderboard.topBestBowling && leaderboard.topBestBowling.length > 0) {
+        return leaderboard.topBestBowling.slice(0, 10);
       }
-      let data = [...(leaderboard.topBowlers || [])];
+      const data = [...(leaderboard.topBowlers || [])];
       return data.sort((a, b) => {
         const statsA = a.bowling || {};
         const statsB = b.bowling || {};
+        const wktsA = statsA.wickets || 0;
+        const wktsB = statsB.wickets || 0;
+        const rcA = statsA.runsConceded || 0;
+        const rcB = statsB.runsConceded || 0;
+        const ballsA = toBalls(statsA.overs);
+        const ballsB = toBalls(statsB.overs);
+        const econA = ballsA > 0 ? (rcA / ballsA) * 6 : 999;
+        const econB = ballsB > 0 ? (rcB / ballsB) * 6 : 999;
+        const avgA = wktsA > 0 ? rcA / wktsA : 999;
+        const avgB = wktsB > 0 ? rcB / wktsB : 999;
 
-        const econA = statsA.overs > 0 ? (statsA.runsConceded / statsA.overs) : 999;
-        const econB = statsB.overs > 0 ? (statsB.runsConceded / statsB.overs) : 999;
-
-        const avgA = statsA.wickets > 0 ? (statsA.runsConceded / statsA.wickets) : 999;
-        const avgB = statsB.wickets > 0 ? (statsB.runsConceded / statsB.wickets) : 999;
-
-        switch(bowlingSort) {
-          case 'Wickets': return statsB.wickets - statsA.wickets;
+        switch (bowlingSort) {
+          case 'Wickets': return wktsB - wktsA;
           case 'Best Bowling': {
             const bBestW = statsB.bestBowling?.wickets || 0;
             const aBestW = statsA.bestBowling?.wickets || 0;
@@ -1006,18 +770,18 @@ export default function StatsLeaderboardTab() {
             if (bBestW !== aBestW) return bBestW - aBestW;
             return aBestR - bBestR;
           }
-          case 'Innings': return ((statsB.innings ?? 0) - (statsA.innings ?? 0)) || (statsB.wickets - statsA.wickets);
+          case 'Innings': return ((statsB.innings ?? 0) - (statsA.innings ?? 0)) || (wktsB - wktsA);
           case 'Economy': return econA - econB;
           case 'Average': return avgA - avgB;
-          case '5W Haul': return (statsB.fiveWickets || 0) - (statsA.fiveWickets || 0) || (statsB.wickets - statsA.wickets);
-          case 'Hat-tricks': return (statsB.hattricks || 0) - (statsA.hattricks || 0) || (statsB.wickets - statsA.wickets);
+          case '5W Haul': return (statsB.fiveWickets || 0) - (statsA.fiveWickets || 0) || (wktsB - wktsA);
+          case 'Hat-tricks': return (statsB.hattricks || 0) - (statsA.hattricks || 0) || (wktsB - wktsA);
           case 'Maidens': return (statsB.maidens || 0) - (statsA.maidens || 0);
-          case 'MVPs': return (b.mvps || 0) - (a.mvps || 0) || ((statsB.wickets || 0) - (statsA.wickets || 0));
-          default: return statsB.wickets - statsA.wickets;
+          case 'MVPs': return (b.mvps || 0) - (a.mvps || 0) || (wktsB - wktsA);
+          default: return wktsB - wktsA;
         }
       });
     } else {
-      let data = [...(leaderboard.topFielders || [])];
+      const data = [...(leaderboard.topFielders || [])];
       return data.sort((a, b) => {
         const statsA = a.fielding || {};
         const statsB = b.fielding || {};
@@ -1030,7 +794,7 @@ export default function StatsLeaderboardTab() {
         const totA = catA + roA + stA;
         const totB = catB + roB + stB;
 
-        switch(fieldingSort) {
+        switch (fieldingSort) {
           case 'Catches': return catB - catA || totB - totA;
           case 'Run Outs': return roB - roA || totB - totA;
           case 'Stumpings': return stB - stA || totB - totA;
@@ -1039,24 +803,19 @@ export default function StatsLeaderboardTab() {
         }
       });
     }
-  };
+  }, [activeTab, battingSort, bowlingSort, fieldingSort, leaderboard]);
 
-  const getRecordsData = () => {
-    if (recordsCategory === 'rankings') return records.rankings || [];
-    if (recordsCategory === 'batting') return records.batting || [];
-    if (recordsCategory === 'bowling') return records.bowling || [];
-    if (recordsCategory === 'team') return records.team || [];
-    return [
-      ...(records.rankings || []),
-      ...(records.batting || []),
-      ...(records.bowling || []),
-      ...(records.team || []),
-    ];
-  };
+  const isRankingActive =
+    (activeTab === 'batting' && battingSort === '⭐ Ranking') ||
+    (activeTab === 'bowling' && bowlingSort === '⭐ Ranking');
+
+  const keyExtractor = useCallback((item: any, idx: number) => {
+    const id = item.id || item._id || (typeof item.playerId === 'object' ? item.playerId?._id : item.playerId);
+    return id ? `${id}-${idx}` : String(idx);
+  }, []);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Auto-Hiding Collapsible Header: slides up on scroll down, comes back on reverse scroll */}
       <Animated.View
         onLayout={(e) => {
           const h = e.nativeEvent.layout.height;
@@ -1074,20 +833,16 @@ export default function StatsLeaderboardTab() {
             zIndex: 100,
             backgroundColor: colors.background,
             transform: [{ translateY: headerTranslateY }],
-          }
+          },
         ]}
       >
         <View style={styles.topSectionPadding}>
-          {/* Real Cricket Style Division / Tournament Selector */}
           <View style={[styles.divisionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={styles.divisionHeaderRow}>
               <Text style={[styles.divisionTitle, { color: colors.text }]}>🏆 Cricket Division</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <TouchableOpacity
-                  style={[
-                    styles.refreshStatsBtn,
-                    { backgroundColor: colors.surfaceLighter, borderColor: colors.border }
-                  ]}
+                  style={[styles.refreshStatsBtn, { backgroundColor: colors.surfaceLighter, borderColor: colors.border }]}
                   onPress={handleManualRefresh}
                   disabled={refreshing}
                 >
@@ -1106,23 +861,23 @@ export default function StatsLeaderboardTab() {
               {[
                 { key: 'all', label: 'All', icon: '🌐' },
                 { key: 'international', label: 'International', icon: '🇮🇳' },
-                { key: 'ipl', label: 'IPL', icon: '🏏' }
-              ].map(d => (
+                { key: 'ipl', label: 'IPL', icon: '🏏' },
+              ].map((d) => (
                 <TouchableOpacity
                   key={d.key}
                   style={[
                     styles.divisionBtn,
                     { backgroundColor: colors.background, borderColor: colors.border },
-                    selectedDivision === d.key && { backgroundColor: colors.primary, borderColor: colors.primary }
+                    selectedDivision === d.key && { backgroundColor: colors.primary, borderColor: colors.primary },
                   ]}
-                  onPress={() => handleDivisionChange(d.key as any)}
+                  onPress={() => handleDivisionChange(d.key as 'all' | 'international' | 'ipl')}
                 >
                   <Text style={{ fontSize: 13, marginRight: 4 }}>{d.icon}</Text>
                   <Text
                     style={[
                       styles.divisionBtnText,
                       { color: selectedDivision === d.key ? '#fff' : colors.text },
-                      selectedDivision === d.key && { fontWeight: '800' }
+                      selectedDivision === d.key && { fontWeight: '800' },
                     ]}
                   >
                     {d.label}
@@ -1131,7 +886,6 @@ export default function StatsLeaderboardTab() {
               ))}
             </View>
 
-            {/* Format Selector: All, T20, ODI */}
             <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                 <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.5 }}>
@@ -1145,23 +899,23 @@ export default function StatsLeaderboardTab() {
                 {[
                   { key: 'all', label: 'All', icon: '🌐' },
                   { key: 'T20', label: 'T20', icon: '⚡' },
-                  { key: 'ODI', label: 'ODI', icon: '🏏' }
-                ].map(f => (
+                  { key: 'ODI', label: 'ODI', icon: '🏏' },
+                ].map((f) => (
                   <TouchableOpacity
                     key={f.key}
                     style={[
                       styles.divisionBtn,
                       { backgroundColor: colors.background, borderColor: colors.border },
-                      selectedFormat === f.key && { backgroundColor: colors.primary, borderColor: colors.primary }
+                      selectedFormat === f.key && { backgroundColor: colors.primary, borderColor: colors.primary },
                     ]}
-                    onPress={() => handleFormatChange(f.key as any)}
+                    onPress={() => handleFormatChange(f.key as 'all' | 'T20' | 'ODI')}
                   >
                     <Text style={{ fontSize: 12, marginRight: 4 }}>{f.icon}</Text>
                     <Text
                       style={[
                         styles.divisionBtnText,
                         { color: selectedFormat === f.key ? '#fff' : colors.text },
-                        selectedFormat === f.key && { fontWeight: '800' }
+                        selectedFormat === f.key && { fontWeight: '800' },
                       ]}
                     >
                       {f.label}
@@ -1172,33 +926,32 @@ export default function StatsLeaderboardTab() {
             </View>
           </View>
 
-          {/* 3-Tab Switcher: Batters, Bowlers, Fielders */}
           <View style={styles.tabSwitcher}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={[
                 styles.tabBtn,
                 { backgroundColor: colors.surface, borderColor: colors.border },
-                activeTab === 'batting' && { backgroundColor: colors.primary, borderColor: colors.primary }
+                activeTab === 'batting' && { backgroundColor: colors.primary, borderColor: colors.primary },
               ]}
               onPress={() => handleTabChange('batting')}
             >
               <Text style={[styles.tabBtnText, { color: activeTab === 'batting' ? '#fff' : colors.text, fontWeight: activeTab === 'batting' ? '800' : '600' }]}>🏏 Batters</Text>
             </TouchableOpacity>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={[
                 styles.tabBtn,
                 { backgroundColor: colors.surface, borderColor: colors.border },
-                activeTab === 'bowling' && { backgroundColor: colors.primary, borderColor: colors.primary }
+                activeTab === 'bowling' && { backgroundColor: colors.primary, borderColor: colors.primary },
               ]}
               onPress={() => handleTabChange('bowling')}
             >
               <Text style={[styles.tabBtnText, { color: activeTab === 'bowling' ? '#fff' : colors.text, fontWeight: activeTab === 'bowling' ? '800' : '600' }]}>🎯 Bowlers</Text>
             </TouchableOpacity>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={[
                 styles.tabBtn,
                 { backgroundColor: colors.surface, borderColor: colors.border },
-                activeTab === 'fielding' && { backgroundColor: '#10B981', borderColor: '#10B981' }
+                activeTab === 'fielding' && { backgroundColor: '#10B981', borderColor: '#10B981' },
               ]}
               onPress={() => handleTabChange('fielding')}
             >
@@ -1207,17 +960,16 @@ export default function StatsLeaderboardTab() {
           </View>
         </View>
 
-        {/* Filter Pills */}
         <View style={styles.filtersContainer}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersScroll}>
             {activeTab === 'fielding' ? (
-              fieldingFilters.map(filter => (
+              FIELDING_FILTERS.map((filter) => (
                 <TouchableOpacity
                   key={filter}
                   style={[
                     styles.filterPill,
                     { backgroundColor: colors.surface, borderColor: colors.border },
-                    fieldingSort === filter && { backgroundColor: '#10B981', borderColor: '#10B981' }
+                    fieldingSort === filter && { backgroundColor: '#10B981', borderColor: '#10B981' },
                   ]}
                   onPress={() => setFieldingSort(filter)}
                 >
@@ -1225,7 +977,7 @@ export default function StatsLeaderboardTab() {
                     style={[
                       styles.filterText,
                       { color: colors.textMuted },
-                      fieldingSort === filter && { color: '#fff', fontWeight: '800' }
+                      fieldingSort === filter && { color: '#fff', fontWeight: '800' },
                     ]}
                   >
                     {filter === 'Catches' ? '🧤 ' : filter === 'Run Outs' ? '⚡ ' : filter === 'Stumpings' ? '🏏 ' : '🛡️ '}
@@ -1235,20 +987,20 @@ export default function StatsLeaderboardTab() {
               ))
             ) : (
               <>
-                {(activeTab === 'batting' ? battingFilters : bowlingFilters).map(filter => {
+                {(activeTab === 'batting' ? BATTING_FILTERS : BOWLING_FILTERS).map((filter) => {
                   const isCurrent = (activeTab === 'batting' ? battingSort : bowlingSort) === filter;
                   const isRankFilter = filter === '⭐ Ranking';
 
                   return (
-                    <TouchableOpacity 
-                      key={filter} 
+                    <TouchableOpacity
+                      key={filter}
                       style={[
-                        styles.filterPill, 
+                        styles.filterPill,
                         { backgroundColor: colors.surface, borderColor: colors.border },
                         isCurrent && {
                           backgroundColor: isRankFilter ? '#8B5CF6' : colors.primary,
                           borderColor: isRankFilter ? '#8B5CF6' : colors.primary,
-                        }
+                        },
                       ]}
                       onPress={() => {
                         if (activeTab === 'batting') {
@@ -1266,41 +1018,26 @@ export default function StatsLeaderboardTab() {
                         }
                       }}
                     >
-                      <Text style={[
-                        styles.filterText, 
-                        { color: colors.textMuted },
-                        isCurrent && { color: '#fff', fontWeight: 'bold' }
-                      ]}>
+                      <Text style={[styles.filterText, { color: colors.textMuted }, isCurrent && { color: '#fff', fontWeight: 'bold' }]}>
                         {filter}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
 
-                {/* Mode, Format, and All-Rounder selectors when ⭐ Ranking is selected */}
-                {((activeTab === 'batting' && battingSort === '⭐ Ranking') || (activeTab === 'bowling' && bowlingSort === '⭐ Ranking')) && (
+                {isRankingActive && (
                   <>
                     <View style={{ width: 1, height: 18, backgroundColor: colors.border, alignSelf: 'center', marginHorizontal: 6 }} />
-                    
-                    {/* Dual-Mode Selector: Recent 20 (Current Form) vs All-Time Career */}
+
                     <TouchableOpacity
                       style={[
                         styles.filterPill,
                         { backgroundColor: colors.surface, borderColor: colors.border },
-                        rankingWindow === 'recent' && { backgroundColor: '#10B981', borderColor: '#10B981' }
+                        rankingWindow === 'recent' && { backgroundColor: '#10B981', borderColor: '#10B981' },
                       ]}
-                      onPress={() => {
-                        setRankingWindow('recent');
-                        fetchRankingsData(rankingFormat, rankingScope, 'recent');
-                      }}
+                      onPress={() => setRankingWindow('recent')}
                     >
-                      <Text
-                        style={[
-                          styles.filterText,
-                          { color: colors.textMuted },
-                          rankingWindow === 'recent' && { color: '#fff', fontWeight: '800' }
-                        ]}
-                      >
+                      <Text style={[styles.filterText, { color: colors.textMuted }, rankingWindow === 'recent' && { color: '#fff', fontWeight: '800' }]}>
                         🔥 Recent 20 (Form)
                       </Text>
                     </TouchableOpacity>
@@ -1309,46 +1046,28 @@ export default function StatsLeaderboardTab() {
                       style={[
                         styles.filterPill,
                         { backgroundColor: colors.surface, borderColor: colors.border },
-                        rankingWindow === 'all' && { backgroundColor: '#8B5CF6', borderColor: '#8B5CF6' }
+                        rankingWindow === 'all' && { backgroundColor: '#8B5CF6', borderColor: '#8B5CF6' },
                       ]}
-                      onPress={() => {
-                        setRankingWindow('all');
-                        fetchRankingsData(rankingFormat, rankingScope, 'all');
-                      }}
+                      onPress={() => setRankingWindow('all')}
                     >
-                      <Text
-                        style={[
-                          styles.filterText,
-                          { color: colors.textMuted },
-                          rankingWindow === 'all' && { color: '#fff', fontWeight: '800' }
-                        ]}
-                      >
+                      <Text style={[styles.filterText, { color: colors.textMuted }, rankingWindow === 'all' && { color: '#fff', fontWeight: '800' }]}>
                         🏛️ All-Time Career
                       </Text>
                     </TouchableOpacity>
 
                     <View style={{ width: 1, height: 18, backgroundColor: colors.border, alignSelf: 'center', marginHorizontal: 6 }} />
 
-                    {(['T20', 'ODI', 'Test'] as const).map(fmt => (
+                    {(['T20', 'ODI', 'Test'] as const).map((fmt) => (
                       <TouchableOpacity
                         key={fmt}
                         style={[
                           styles.filterPill,
                           { backgroundColor: colors.surface, borderColor: colors.border },
-                          rankingFormat === fmt && { backgroundColor: '#8B5CF6', borderColor: '#8B5CF6' }
+                          rankingFormat === fmt && { backgroundColor: '#8B5CF6', borderColor: '#8B5CF6' },
                         ]}
-                        onPress={() => {
-                          setRankingFormat(fmt);
-                          fetchRankingsData(fmt, rankingScope, rankingWindow);
-                        }}
+                        onPress={() => setRankingFormat(fmt)}
                       >
-                        <Text
-                          style={[
-                            styles.filterText,
-                            { color: colors.textMuted },
-                            rankingFormat === fmt && { color: '#fff', fontWeight: '800' }
-                          ]}
-                        >
+                        <Text style={[styles.filterText, { color: colors.textMuted }, rankingFormat === fmt && { color: '#fff', fontWeight: '800' }]}>
                           {fmt}
                         </Text>
                       </TouchableOpacity>
@@ -1358,19 +1077,22 @@ export default function StatsLeaderboardTab() {
                       style={[
                         styles.filterPill,
                         { backgroundColor: colors.surface, borderColor: colors.border },
-                        rankingCategory === 'all-rounders' && { backgroundColor: '#10B981', borderColor: '#10B981' }
+                        rankingCategory === 'all-rounders' && { backgroundColor: '#10B981', borderColor: '#10B981' },
                       ]}
                       onPress={() => {
-                        const nextCat = rankingCategory === 'all-rounders'
-                          ? (activeTab === 'batting' ? 'batters' : 'bowlers')
-                          : 'all-rounders';
-                        setRankingCategory(nextCat);
+                        setRankingCategory((prev) =>
+                          prev === 'all-rounders'
+                            ? activeTab === 'batting'
+                              ? 'batters'
+                              : 'bowlers'
+                            : 'all-rounders'
+                        );
                       }}
                     >
                       <Text
                         style={[
                           styles.filterText,
-                          { color: rankingCategory === 'all-rounders' ? '#fff' : colors.textMuted, fontWeight: rankingCategory === 'all-rounders' ? '800' : '600' }
+                          { color: rankingCategory === 'all-rounders' ? '#fff' : colors.textMuted, fontWeight: rankingCategory === 'all-rounders' ? '800' : '600' },
                         ]}
                       >
                         ⚡ All-Rounders
@@ -1384,80 +1106,53 @@ export default function StatsLeaderboardTab() {
         </View>
       </Animated.View>
 
-      {/* FlatList Section */}
-      {(() => {
-        const isRankingActive =
-          (activeTab === 'batting' && battingSort === '⭐ Ranking') ||
-          (activeTab === 'bowling' && bowlingSort === '⭐ Ranking');
-
-        return (
-          <Animated.FlatList
-            ref={flatListRef}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={handleManualRefresh}
-                colors={[colors.primary]}
-                progressViewOffset={headerHeight}
-              />
-            }
-            data={
-              isLoading
-                ? []
-                : (isRankingActive
-                    ? getRankingsData()
-                    : getSortedData())
-            }
-            keyExtractor={(item: any, idx: number) => (item.id ? `${item.id}-${idx}` : (item._id ? `${item._id}-${idx}` : (item.playerId ? `${typeof item.playerId === 'object' ? item.playerId._id : item.playerId}-${idx}` : String(idx))))}
-            contentContainerStyle={[
-              styles.list,
-              { paddingTop: headerHeight + 8 }
-            ]}
-            onScroll={Animated.event(
-              [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-              { useNativeDriver: true }
-            )}
-            scrollEventThrottle={16}
-            renderItem={
-              isRankingActive
-                ? renderRankingCard
-                : (activeTab === 'batting'
-                    ? renderBattingItem
-                    : (activeTab === 'bowling'
-                        ? renderBowlingItem
-                        : renderFieldingItem))
-            }
-            showsVerticalScrollIndicator={false}
-            ListEmptyComponent={
-              isLoading ? (
-                <View style={styles.loader}>
-                  <ActivityIndicator
-                    size="large"
-                    color={
-                      isRankingActive
-                        ? '#8B5CF6'
-                        : (activeTab === 'fielding' ? '#10B981' : colors.primary)
-                    }
-                  />
-                  <Text style={{ color: colors.textMuted, marginTop: 12, fontSize: 13, fontWeight: '600' }}>
-                    {isRankingActive
-                      ? 'Calculating official format ratings...'
-                      : (activeTab === 'fielding' ? 'Loading fielding leaderboard...' : 'Loading stats...')}
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.empty}>
-                  <Text style={{ color: colors.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
-                    {isRankingActive
-                      ? `No qualified ${rankingCategory} found for ${rankingFormat} (${rankingScope}) rankings yet.\nPlay more matches in this format to meet qualification criteria!`
-                      : `No ${activeTab} stats recorded yet in this division.`}
-                  </Text>
-                </View>
-              )
-            }
+      <Animated.FlatList
+        ref={flatListRef}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleManualRefresh}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
+            progressViewOffset={headerHeight}
           />
-        );
-      })()}
+        }
+        data={isLoading ? [] : isRankingActive ? rankingsListData : sortedLeaderboardData}
+        keyExtractor={keyExtractor}
+        contentContainerStyle={[styles.list, { paddingTop: headerHeight + 8 }]}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
+        scrollEventThrottle={16}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews
+        renderItem={
+          isRankingActive
+            ? renderRankingCard
+            : activeTab === 'batting'
+            ? renderBattingItem
+            : activeTab === 'bowling'
+            ? renderBowlingItem
+            : renderFieldingItem
+        }
+        showsVerticalScrollIndicator={false}
+        ListEmptyComponent={
+          isLoading ? (
+            <ListSkeletonGroup count={6} itemHeight={82} />
+          ) : errorMsg ? (
+            <ErrorStateView message={errorMsg} onRetry={handleManualRefresh} />
+          ) : (
+            <EmptyStateView
+              title={isRankingActive ? `No qualified ${rankingCategory} found` : `No ${activeTab} stats recorded`}
+              subtitle={
+                isRankingActive
+                  ? `No qualified ${rankingCategory} found for ${rankingFormat} (${rankingScope}) rankings yet. Play more matches to qualify!`
+                  : `No ${activeTab} stats recorded yet in this division.`
+              }
+            />
+          )
+        }
+      />
     </View>
   );
 }

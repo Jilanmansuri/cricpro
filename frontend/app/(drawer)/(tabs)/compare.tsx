@@ -1,22 +1,24 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
   Modal,
   TextInput,
   FlatList,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../../components/Theme';
 import Card from '../../../components/Card';
 import Avatar from '../../../components/Avatar';
-import TeamLogo from '../../../components/TeamLogo';
+import { SearchIcon } from '../../../components/Icons';
+import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../../../components/StateViews';
+import { getDisplayPlayerName } from '../../../services/nameMappingService';
+import { calcBattingAvg, calcEconomy, calcStrikeRate } from '../../../utils/cricketStats';
 import api from '../../../services/api';
 import Svg, { Path } from 'react-native-svg';
 
@@ -38,52 +40,6 @@ const SwapIcon = ({ color }: { color: string }) => (
   </Svg>
 );
 
-const SearchIcon = ({ color }: { color: string }) => (
-  <Svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
-      fill={color}
-    />
-  </Svg>
-);
-
-const KNOWN_FULL_NAMES: Record<string, string> = {
-  'a sharma': 'Abhishek Sharma',
-  's samson': 'Sanju Samson',
-  's gill': 'Shubman Gill',
-  's yadav': 'Suryakumar Yadav',
-  'r gaikwad': 'Ruturaj Gaikwad',
-  'h pandya': 'Hardik Pandya',
-  'a patel': 'Axar Patel',
-  'arshdeep': 'Arshdeep Singh',
-  'j bumrah': 'Jasprit Bumrah',
-  'm siraj': 'Mohammed Siraj',
-  'y kuldeep': 'Kuldeep Yadav',
-  'k yadav': 'Kuldeep Yadav',
-  's dube': 'Shivam Dube',
-  'r sharma': 'Rohit Sharma',
-  'v kohli': 'Virat Kohli',
-  't varma': 'Tilak Varma',
-  
-  'm shami': 'Mohammed Shami',
-  'r jadeja': 'Ravindra Jadeja',
-  
-  
-};
-
-export const getPlayerFullName = (p: any): string => {
-  if (!p) return '';
-  if (p.fullName && typeof p.fullName === 'string' && p.fullName.trim()) {
-    return p.fullName.trim();
-  }
-  const raw = (p.name || '').trim();
-  const lower = raw.toLowerCase();
-  if (KNOWN_FULL_NAMES[lower]) {
-    return KNOWN_FULL_NAMES[lower];
-  }
-  return raw;
-};
-
 interface PlayerMetric {
   key: string;
   label: string;
@@ -92,75 +48,73 @@ interface PlayerMetric {
   val2: number | string | null;
   display1: string;
   display2: string;
-  winner: 1 | 2 | 0; // 1 = player 1, 2 = player 2, 0 = tie/none
+  winner: 1 | 2 | 0;
 }
 
 export default function PlayerComparisonTab() {
-  const { colors, isDarkMode } = useTheme();
+  const { colors } = useTheme();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
 
   const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [allPlayers, setAllPlayers] = useState<any[]>([]);
 
-  // Selected player IDs
   const [player1Id, setPlayer1Id] = useState<string | null>(null);
   const [player2Id, setPlayer2Id] = useState<string | null>(null);
 
-  // Player full data
   const [player1Data, setPlayer1Data] = useState<any | null>(null);
   const [player2Data, setPlayer2Data] = useState<any | null>(null);
 
-  // Filter category
   const [category, setCategory] = useState<'all' | 'batting' | 'bowling'>('all');
 
-  // Search Modal state
   const [pickerModalVisible, setPickerModalVisible] = useState(false);
   const [pickingSlot, setPickingSlot] = useState<1 | 2>(1);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Initial load: Fetch all players list
-  const loadInitialPlayers = async () => {
+  const listSeqRef = useRef(0);
+  const careerSeqRef = useRef(0);
+
+  const loadInitialPlayers = useCallback(async () => {
+    const seq = ++listSeqRef.current;
+    setErrorMsg(null);
+    setIsLoading(true);
     try {
-      setIsLoading(true);
       const res = await api.get('/players?limit=100');
-      if (res.data.success && res.data.data.length > 0) {
+      if (seq !== listSeqRef.current) return;
+      if (res.data?.success && Array.isArray(res.data.data) && res.data.data.length > 0) {
         const players = res.data.data;
         setAllPlayers(players);
 
-        // Pre-select first two distinct players if not selected yet
-        if (!player1Id && players[0]) {
-          setPlayer1Id(players[0]._id);
-        }
-        if (!player2Id && players[1]) {
-          setPlayer2Id(players[1]._id);
-        } else if (!player2Id && players[0]) {
-          setPlayer2Id(players[0]._id);
-        }
+        setPlayer1Id((prev) => prev || players[0]._id);
+        setPlayer2Id((prev) => prev || (players[1] ? players[1]._id : players[0]._id));
       }
-    } catch (err) {
-      console.error('Error loading players:', err);
+    } catch (err: any) {
+      if (seq !== listSeqRef.current) return;
+      setErrorMsg(err?.response?.data?.message || 'Unable to load players for comparison.');
     } finally {
-      setIsLoading(false);
+      if (seq === listSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
       loadInitialPlayers();
-    }, [])
+    }, [loadInitialPlayers])
   );
 
-  // Fetch career stats when player IDs change
   useEffect(() => {
     const fetchPlayerData = async () => {
       if (!player1Id && !player2Id) return;
+      const seq = ++careerSeqRef.current;
 
       try {
         const [res1, res2] = await Promise.all([
           player1Id ? api.get(`/players/${player1Id}/career`).catch(() => null) : null,
           player2Id ? api.get(`/players/${player2Id}/career`).catch(() => null) : null,
         ]);
+        if (seq !== careerSeqRef.current) return;
 
         if (res1?.data?.success) {
           setPlayer1Data(res1.data.data);
@@ -169,46 +123,42 @@ export default function PlayerComparisonTab() {
           setPlayer2Data(res2.data.data);
         }
       } catch (err) {
-        console.error('Error fetching compare player careers:', err);
+        if (seq === careerSeqRef.current) {
+          console.error('Error fetching compare player careers:', err);
+        }
       }
     };
 
     fetchPlayerData();
   }, [player1Id, player2Id]);
 
-  // Swap players
-  const handleSwapPlayers = () => {
-    const tempId = player1Id;
-    const tempData = player1Data;
+  const handleSwapPlayers = useCallback(() => {
     setPlayer1Id(player2Id);
     setPlayer1Data(player2Data);
-    setPlayer2Id(tempId);
-    setPlayer2Data(tempData);
-  };
+    setPlayer2Id(player1Id);
+    setPlayer2Data(player1Data);
+  }, [player1Data, player1Id, player2Data, player2Id]);
 
-  // Open player picker modal
-  const openPicker = (slot: 1 | 2) => {
+  const openPicker = useCallback((slot: 1 | 2) => {
     setPickingSlot(slot);
     setSearchQuery('');
     setPickerModalVisible(true);
-  };
+  }, []);
 
-  // Select a player from modal
-  const handleSelectPlayer = (selected: any) => {
+  const handleSelectPlayer = useCallback((selected: any) => {
     if (pickingSlot === 1) {
       setPlayer1Id(selected._id);
     } else {
       setPlayer2Id(selected._id);
     }
     setPickerModalVisible(false);
-  };
+  }, [pickingSlot]);
 
-  // Filtered player list for search modal
   const filteredPlayersList = useMemo(() => {
     if (!searchQuery.trim()) return allPlayers;
     const q = searchQuery.toLowerCase();
     return allPlayers.filter((p) => {
-      const full = getPlayerFullName(p).toLowerCase();
+      const full = getDisplayPlayerName(p).toLowerCase();
       const raw = (p.name || '').toLowerCase();
       const country = (p.country || '').toLowerCase();
       const role = (p.role || '').toLowerCase();
@@ -216,7 +166,6 @@ export default function PlayerComparisonTab() {
     });
   }, [allPlayers, searchQuery]);
 
-  // Compute stats comparison metrics
   const comparisonMetrics = useMemo((): PlayerMetric[] => {
     const c1 = player1Data?.career || {};
     const b1 = c1.batting || {};
@@ -226,26 +175,19 @@ export default function PlayerComparisonTab() {
     const b2 = c2.batting || {};
     const bw2 = c2.bowling || {};
 
-    // Helper functions
-    const calcSr = (runs: number, balls: number) =>
-      balls > 0 ? Number(((runs / balls) * 100).toFixed(1)) : 0;
-    const calcAvg = (runs: number, matches: number, notOuts: number) => {
-      const outs = matches - notOuts;
-      return outs > 0 ? Number((runs / outs).toFixed(1)) : runs;
-    };
-    const calcEcon = (runsConceded: number, overs: number) =>
-      overs > 0 ? Number((runsConceded / overs).toFixed(2)) : 0;
     const calcBowlAvg = (runsConceded: number, wickets: number) =>
       wickets > 0 ? Number((runsConceded / wickets).toFixed(1)) : 0;
 
-    const sr1 = calcSr(b1.runs || 0, b1.balls || 0);
-    const sr2 = calcSr(b2.runs || 0, b2.balls || 0);
+    const sr1 = Number(calcStrikeRate(b1.runs || 0, b1.balls || 0));
+    const sr2 = Number(calcStrikeRate(b2.runs || 0, b2.balls || 0));
 
-    const avg1 = calcAvg(b1.runs || 0, b1.matches || 0, b1.notOuts || 0);
-    const avg2 = calcAvg(b2.runs || 0, b2.matches || 0, b2.notOuts || 0);
+    const inn1 = b1.innings ?? b1.matches ?? 0;
+    const inn2 = b2.innings ?? b2.matches ?? 0;
+    const avg1 = Number(calcBattingAvg(b1.runs || 0, inn1, b1.notOuts || 0));
+    const avg2 = Number(calcBattingAvg(b2.runs || 0, inn2, b2.notOuts || 0));
 
-    const econ1 = calcEcon(bw1.runsConceded || 0, bw1.overs || 0);
-    const econ2 = calcEcon(bw2.runsConceded || 0, bw2.overs || 0);
+    const econ1 = Number(calcEconomy(bw1.runsConceded || 0, bw1.overs || 0));
+    const econ2 = Number(calcEconomy(bw2.runsConceded || 0, bw2.overs || 0));
 
     const bowlAvg1 = calcBowlAvg(bw1.runsConceded || 0, bw1.wickets || 0);
     const bowlAvg2 = calcBowlAvg(bw2.runsConceded || 0, bw2.wickets || 0);
@@ -494,24 +436,37 @@ export default function PlayerComparisonTab() {
     return metrics.filter((m) => m.category === category);
   }, [player1Data, player2Data, category]);
 
-  // Overall winner scoreboard calculation
-  const { wins1, wins2, ties } = useMemo(() => {
+  const { wins1, wins2 } = useMemo(() => {
     let w1 = 0;
     let w2 = 0;
-    let t = 0;
     comparisonMetrics.forEach((m) => {
       if (m.winner === 1) w1++;
       else if (m.winner === 2) w2++;
-      else t++;
     });
-    return { wins1: w1, wins2: w2, ties: t };
+    return { wins1: w1, wins2: w2 };
   }, [comparisonMetrics]);
 
   const p1 = player1Data?.player || allPlayers.find((p) => p._id === player1Id);
   const p2 = player2Data?.player || allPlayers.find((p) => p._id === player2Id);
 
-  const p1Name = getPlayerFullName(p1);
-  const p2Name = getPlayerFullName(p2);
+  const p1Name = getDisplayPlayerName(p1 || { name: '' });
+  const p2Name = getDisplayPlayerName(p2 || { name: '' });
+
+  if (isLoading && allPlayers.length === 0) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <ListSkeletonGroup count={5} itemHeight={86} />
+      </View>
+    );
+  }
+
+  if (errorMsg && allPlayers.length === 0) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <ErrorStateView message={errorMsg} onRetry={loadInitialPlayers} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -764,7 +719,10 @@ export default function PlayerComparisonTab() {
         animationType="slide"
         onRequestClose={() => setPickerModalVisible(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
           <Card style={[styles.pickerModal, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>
@@ -801,11 +759,16 @@ export default function PlayerComparisonTab() {
               data={filteredPlayersList}
               keyExtractor={(item) => item._id}
               contentContainerStyle={{ paddingVertical: 8 }}
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={12}
+              maxToRenderPerBatch={10}
+              windowSize={7}
+              removeClippedSubviews
               renderItem={({ item }) => {
                 const isSelected =
                   (pickingSlot === 1 && item._id === player1Id) ||
                   (pickingSlot === 2 && item._id === player2Id);
-                const itemFullName = getPlayerFullName(item);
+                const itemFullName = getDisplayPlayerName(item);
 
                 return (
                   <TouchableOpacity
@@ -834,13 +797,11 @@ export default function PlayerComparisonTab() {
                 );
               }}
               ListEmptyComponent={
-                <View style={styles.emptyContainer}>
-                  <Text style={{ color: colors.textMuted }}>No players found.</Text>
-                </View>
+                <EmptyStateView title="No players found" subtitle="Try searching a different player name." />
               }
             />
           </Card>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
