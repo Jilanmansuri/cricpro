@@ -100,6 +100,7 @@ export default function CricketRecordsScreen() {
 
   const renderRecordCard = ({ item }: { item: any }) => {
     const isPlayerRecord = !!item.player;
+    const hasPlayerLink = Boolean(item.player && (item.player._id || item.player.id));
     const displayName = isPlayerRecord ? (item.player.fullName || item.player.name) : null;
     const formattedDate = item.date
       ? new Date(item.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -107,9 +108,9 @@ export default function CricketRecordsScreen() {
 
     return (
       <TouchableOpacity
-        activeOpacity={isPlayerRecord ? 0.7 : 1}
-        onPress={() => isPlayerRecord && handlePlayerPress(item.player)}
-        disabled={!isPlayerRecord}
+        activeOpacity={hasPlayerLink ? 0.7 : 1}
+        onPress={() => hasPlayerLink && handlePlayerPress(item.player)}
+        disabled={!hasPlayerLink}
       >
         <Card
           style={[
@@ -126,7 +127,11 @@ export default function CricketRecordsScreen() {
               <Text style={styles.recordBadgeText}>{item.badge || '🏆 RECORD'}</Text>
             </View>
             <Text style={[styles.recordDateText, { color: colors.textMuted }]}>
-              {formattedDate ? `📅 ${formattedDate}` : '⭐ All-Time Record'}
+              {item.seasonTag && formattedDate
+                ? `${item.seasonTag} • ${formattedDate}`
+                : formattedDate
+                ? `📅 ${formattedDate}`
+                : item.seasonTag || '⭐ All-Time Record'}
             </Text>
           </View>
 
@@ -221,7 +226,7 @@ export default function CricketRecordsScreen() {
               ) : null}
             </View>
 
-            {isPlayerRecord && (
+            {hasPlayerLink && (
               <Text style={[styles.chevron, { color: colors.textMuted }]}>›</Text>
             )}
           </View>

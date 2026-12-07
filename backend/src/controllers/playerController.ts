@@ -1563,61 +1563,131 @@ export const getCricketRecords = async (req: Request, res: Response): Promise<vo
       });
     }
 
-    // 1.7 Career Leading Run Scorer
-    const careerRunLeader = await CareerStats.findOne({
-      ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
-      'batting.runs': { $gt: 0 }
-    })
-      .sort({ 'batting.runs': -1 })
-      .populate('playerId')
+    // Pre-aggregate division-scoped PlayerMatchStats for career/season leaders (100% dynamic per division)
+    const divisionPmsList = await PlayerMatchStats.find(matchStatsFilter)
+      .select('playerId playerName batting bowling fielding')
       .lean();
 
-    if (careerRunLeader) {
-      const pDoc = careerRunLeader.playerId;
+    const toBalls = (overs: number): number => {
+      const n = Number(overs) || 0;
+      const full = Math.floor(n);
+      return full * 6 + Math.round((n - full) * 10);
+    };
+
+    const divLeaderMap = new Map<
+      string,
+      {
+        playerId: string;
+        playerName: string;
+        matches: number;
+        runs: number;
+        sixes: number;
+        fours: number;
+        fifties: number;
+        hundreds: number;
+        wickets: number;
+        runsConceded: number;
+        bowlBalls: number;
+        catches: number;
+        runOuts: number;
+      }
+    >();
+
+    for (const row of divisionPmsList as any[]) {
+      const pIdStr = row.playerId?.toString();
+      if (!pIdStr) continue;
+      const cur = divLeaderMap.get(pIdStr) || {
+        playerId: pIdStr,
+        playerName: row.playerName || 'Player',
+        matches: 0,
+        runs: 0,
+        sixes: 0,
+        fours: 0,
+        fifties: 0,
+        hundreds: 0,
+        wickets: 0,
+        runsConceded: 0,
+        bowlBalls: 0,
+        catches: 0,
+        runOuts: 0,
+      };
+      cur.matches++;
+      const r = Number(row.batting?.runs) || 0;
+      if (!row.batting?.didNotBat) {
+        cur.runs += r;
+        cur.sixes += Number(row.batting?.sixes) || 0;
+        cur.fours += Number(row.batting?.fours) || 0;
+        if (r >= 100) cur.hundreds++;
+        else if (r >= 50) cur.fifties++;
+      }
+      if (!row.bowling?.didNotBowl) {
+        cur.wickets += Number(row.bowling?.wickets) || 0;
+        cur.runsConceded += Number(row.bowling?.runsConceded) || 0;
+        cur.bowlBalls += toBalls(Number(row.bowling?.overs) || 0);
+      }
+      cur.catches += Number(row.fielding?.catches) || 0;
+      cur.runOuts += Number(row.fielding?.runOuts) || 0;
+      divLeaderMap.set(pIdStr, cur);
+    }
+
+    const divLeaderArr = Array.from(divLeaderMap.values());
+
+    // 1.7 Division / Career Leading Run Scorer (Orange Cap in IPL)
+    const topRunLeader = [...divLeaderArr].filter(p => p.runs > 0).sort((a, b) => b.runs - a.runs)[0];
+    if (topRunLeader) {
+      const pDoc = userPlayerMap.get(topRunLeader.playerId) || { _id: topRunLeader.playerId, name: topRunLeader.playerName };
       const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-      const cRuns = careerRunLeader.batting?.runs || 0;
-      const cMatches = careerRunLeader.batting?.matches || 0;
-      const c100s = careerRunLeader.batting?.hundreds || 0;
-      const c50s = careerRunLeader.batting?.fifties || 0;
 
       battingRecords.push({
         id: 'career_runs_leader',
-        title: 'All-Time Leading Run Scorer',
-        category: 'Career Hall of Fame',
-        badge: '🏆 LEGEND',
-        statValue: `${cRuns.toLocaleString()} Runs`,
-        statLabel: `In ${cMatches} Matches`,
-        player: formatPlayerDisplay(pDoc, (careerRunLeader as any).playerName),
+        title: division === 'ipl' ? 'IPL Leading Run Scorer (Orange Cap)' : 'All-Time Leading Run Scorer',
+        category: division === 'ipl' ? 'IPL Orange Cap' : 'Career Hall of Fame',
+        badge: division === 'ipl' ? '🧡 ORANGE CAP' : '🏆 LEGEND',
+        statValue: `${topRunLeader.runs.toLocaleString()} Runs`,
+        statLabel: `In ${topRunLeader.matches} Matches`,
+        player: formatPlayerDisplay(pDoc, topRunLeader.playerName),
         team: teamInfo,
         opponent: null,
-        details: `${c100s}x 100s · ${c50s}x 50s registered`,
+        details: `${topRunLeader.hundreds}x 100s · ${topRunLeader.fifties}x 50s registered`,
         date: null
       });
     }
 
-    // 1.8 Most Career Centuries
-    const most100sDoc = await CareerStats.findOne({
-      ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
-      'batting.hundreds': { $gt: 0 }
-    })
-      .sort({ 'batting.hundreds': -1, 'batting.runs': -1 })
-      .populate('playerId')
-      .lean();
-
-    if (most100sDoc) {
-      const pDoc = most100sDoc.playerId;
+    // 1.8 Most Sixes Overall in Division
+    const topSixesLeader = [...divLeaderArr].filter(p => p.sixes > 0).sort((a, b) => b.sixes - a.sixes || b.runs - a.runs)[0];
+    if (topSixesLeader) {
+      const pDoc = userPlayerMap.get(topSixesLeader.playerId) || { _id: topSixesLeader.playerId, name: topSixesLeader.playerName };
       const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-      const c100s = most100sDoc.batting?.hundreds || 0;
-      const cRuns = most100sDoc.batting?.runs || 0;
+
+      battingRecords.push({
+        id: 'career_most_sixes',
+        title: division === 'ipl' ? 'Most Sixes in IPL' : 'Most Career Sixes',
+        category: 'Power Hitting King',
+        badge: '💥 SIXES KING',
+        statValue: `${topSixesLeader.sixes} Sixes`,
+        statLabel: `${topSixesLeader.runs} Runs in ${topSixesLeader.matches}M`,
+        player: formatPlayerDisplay(pDoc, topSixesLeader.playerName),
+        team: teamInfo,
+        opponent: null,
+        details: `${topSixesLeader.sixes * 6} runs cleared over the rope`,
+        date: null
+      });
+    }
+
+    // 1.9 Most Centuries in Division
+    const top100sLeader = [...divLeaderArr].filter(p => p.hundreds > 0).sort((a, b) => b.hundreds - a.hundreds || b.runs - a.runs)[0];
+    if (top100sLeader) {
+      const pDoc = userPlayerMap.get(top100sLeader.playerId) || { _id: top100sLeader.playerId, name: top100sLeader.playerName };
+      const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
 
       battingRecords.push({
         id: 'career_most_hundreds',
-        title: 'Most Career Centuries (100s)',
+        title: division === 'ipl' ? 'Most Centuries in IPL (100s)' : 'Most Career Centuries (100s)',
         category: 'Career Milestone',
         badge: '💯 TON MASTER',
-        statValue: `${c100s} Century${c100s > 1 ? 's' : ''}`,
-        statLabel: `${cRuns} Career Runs`,
-        player: formatPlayerDisplay(pDoc, (most100sDoc as any).playerName),
+        statValue: `${top100sLeader.hundreds} Century${top100sLeader.hundreds > 1 ? 's' : ''}`,
+        statLabel: `${top100sLeader.runs} ${division === 'ipl' ? 'IPL' : 'Career'} Runs`,
+        player: formatPlayerDisplay(pDoc, top100sLeader.playerName),
         team: teamInfo,
         opponent: null,
         details: `Most tons scored in competition`,
@@ -1699,78 +1769,55 @@ export const getCricketRecords = async (req: Request, res: Response): Promise<vo
       });
     }
 
-    // 2.3 Career Leading Wicket Taker
-    const careerWicketLeader = await CareerStats.findOne({
-      ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
-      'bowling.wickets': { $gt: 0 }
-    })
-      .sort({ 'bowling.wickets': -1, 'bowling.runsConceded': 1 })
-      .populate('playerId')
-      .lean();
+    // 2.3 Division / Career Leading Wicket Taker (Purple Cap in IPL)
+    const topWicketLeader = [...divLeaderArr]
+      .filter(p => p.wickets > 0)
+      .sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0];
 
-    if (careerWicketLeader) {
-      const pDoc = careerWicketLeader.playerId;
+    if (topWicketLeader) {
+      const pDoc = userPlayerMap.get(topWicketLeader.playerId) || { _id: topWicketLeader.playerId, name: topWicketLeader.playerName };
       const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-      const cWkts = careerWicketLeader.bowling?.wickets || 0;
-      const cOvers = careerWicketLeader.bowling?.overs || 0;
-      const cRunsCon = careerWicketLeader.bowling?.runsConceded || 0;
-      const cEcon = cOvers > 0 ? (cRunsCon / cOvers).toFixed(2) : '0.00';
+      const cOversFloat = topWicketLeader.bowlBalls > 0 ? parseFloat(`${Math.floor(topWicketLeader.bowlBalls / 6)}.${topWicketLeader.bowlBalls % 6}`) : 0;
+      const cEcon = topWicketLeader.bowlBalls > 0 ? ((topWicketLeader.runsConceded / topWicketLeader.bowlBalls) * 6).toFixed(2) : '0.00';
 
       bowlingRecords.push({
         id: 'career_wickets_leader',
-        title: 'All-Time Leading Wicket Taker',
-        category: 'Career Hall of Fame',
-        badge: '🌪️ WICKET HUNTER',
-        statValue: `${cWkts} Wickets`,
-        statLabel: `in ${cOvers} Overs`,
-        player: formatPlayerDisplay(pDoc, (careerWicketLeader as any).playerName),
+        title: division === 'ipl' ? 'IPL Leading Wicket Taker (Purple Cap)' : 'All-Time Leading Wicket Taker',
+        category: division === 'ipl' ? 'IPL Purple Cap' : 'Career Hall of Fame',
+        badge: division === 'ipl' ? '💜 PURPLE CAP' : '🌪️ WICKET HUNTER',
+        statValue: `${topWicketLeader.wickets} Wickets`,
+        statLabel: `in ${cOversFloat} Overs`,
+        player: formatPlayerDisplay(pDoc, topWicketLeader.playerName),
         team: teamInfo,
         opponent: null,
-        details: `Economy: ${cEcon} · Conceded ${cRunsCon} runs`,
+        details: `Economy: ${cEcon} · Conceded ${topWicketLeader.runsConceded} runs`,
         date: null
       });
     }
 
-    // 2.4 Best Career Economy Rate (min 6 overs)
-    const econDocs = await CareerStats.find({
-      ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
-      'bowling.overs': { $gte: 6 }
-    })
-      .populate('playerId')
-      .lean();
+    // 2.4 Best Division Economy Rate (min 4 overs in IPL / 6 overs overall)
+    const minBallsReq = division === 'ipl' ? 24 : 36;
+    const bestEconLeader = [...divLeaderArr]
+      .filter(p => p.bowlBalls >= minBallsReq)
+      .sort((a, b) => (a.runsConceded / a.bowlBalls) - (b.runsConceded / b.bowlBalls))[0];
 
-    let bestEconDoc: any = null;
-    let minEcon = 999999;
-    for (const c of econDocs) {
-      const overs = c.bowling?.overs || 0;
-      const runs = c.bowling?.runsConceded || 0;
-      if (overs >= 6) {
-        const econ = runs / overs;
-        if (econ < minEcon) {
-          minEcon = econ;
-          bestEconDoc = c;
-        }
-      }
-    }
-
-    if (bestEconDoc) {
-      const pDoc = bestEconDoc.playerId;
+    if (bestEconLeader) {
+      const pDoc = userPlayerMap.get(bestEconLeader.playerId) || { _id: bestEconLeader.playerId, name: bestEconLeader.playerName };
       const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-      const overs = bestEconDoc.bowling?.overs || 0;
-      const runs = bestEconDoc.bowling?.runsConceded || 0;
-      const wkts = bestEconDoc.bowling?.wickets || 0;
+      const cOversFloat = parseFloat(`${Math.floor(bestEconLeader.bowlBalls / 6)}.${bestEconLeader.bowlBalls % 6}`);
+      const econVal = ((bestEconLeader.runsConceded / bestEconLeader.bowlBalls) * 6).toFixed(2);
 
       bowlingRecords.push({
         id: 'best_career_economy',
-        title: 'Best Career Economy Rate',
+        title: division === 'ipl' ? 'Best IPL Economy Rate' : 'Best Career Economy Rate',
         category: 'Economy Maestro',
         badge: '🔒 TIGHT SPELL',
-        statValue: `${minEcon.toFixed(2)} Econ`,
-        statLabel: `Min 6 Overs Bowled`,
-        player: formatPlayerDisplay(pDoc, (bestEconDoc as any).playerName),
+        statValue: `${econVal} Econ`,
+        statLabel: `Min ${minBallsReq / 6} Overs Bowled`,
+        player: formatPlayerDisplay(pDoc, bestEconLeader.playerName),
         team: teamInfo,
         opponent: null,
-        details: `${wkts} wickets taken · ${runs} runs conceded in ${overs} ov`,
+        details: `${bestEconLeader.wickets} wickets taken · ${bestEconLeader.runsConceded} runs conceded in ${cOversFloat} ov`,
         date: null
       });
     }
@@ -1883,18 +1930,146 @@ export const getCricketRecords = async (req: Request, res: Response): Promise<vo
         if (margin > maxWktMargin) {
           maxWktMargin = margin;
           maxWktMarginMatch = m;
-          const aWkts = Number(m.teamAScore?.wickets) || 0;
-          const bWkts = Number(m.teamBScore?.wickets) || 0;
-          // usually the team that lost fewer wickets won
-          if (aWkts < bWkts) {
-            maxRunMarginTeam = formatTeamInfo(m.teamA);
-            maxRunMarginOpp = formatTeamInfo(m.teamB);
+          const aRuns = Number(m.teamAScore?.runs) || 0;
+          const bRuns = Number(m.teamBScore?.runs) || 0;
+          if (aRuns >= bRuns) {
+            maxWktMarginTeam = formatTeamInfo(m.teamA);
+            maxWktMarginOpp = formatTeamInfo(m.teamB);
           } else {
             maxWktMarginTeam = formatTeamInfo(m.teamB);
             maxWktMarginOpp = formatTeamInfo(m.teamA);
           }
         }
       }
+    }
+
+    // 3.1b Lowest Team Total (with runs > 0)
+    let lowestTotalMatch: any = null;
+    let lowestTotalScore = 999999;
+    let lowestTotalTeam: any = null;
+    let lowestTotalOpponent: any = null;
+    let lowestTotalWickets = 0;
+    let lowestTotalOvers = 0;
+
+    // 3.1c Highest Successful Run Chase (match won by wickets)
+    let bestChaseMatch: any = null;
+    let bestChaseRuns = 0;
+    let bestChaseWickets = 0;
+    let bestChaseOvers = 0;
+    let bestChaseTeam: any = null;
+    let bestChaseOpp: any = null;
+
+    // 3.1d Highest Match Aggregate (Both teams combined)
+    let maxAggMatch: any = null;
+    let maxAggRuns = 0;
+
+    for (const m of allMatches) {
+      const aRuns = Number(m.teamAScore?.runs) || 0;
+      const bRuns = Number(m.teamBScore?.runs) || 0;
+      const aWkts = Number(m.teamAScore?.wickets) || 0;
+      const bWkts = Number(m.teamBScore?.wickets) || 0;
+      const aOv = Number(m.teamAScore?.overs) || m.overs || 20;
+      const bOv = Number(m.teamBScore?.overs) || m.overs || 20;
+
+      if (aRuns > 0 && aRuns < lowestTotalScore) {
+        lowestTotalScore = aRuns;
+        lowestTotalMatch = m;
+        lowestTotalTeam = formatTeamInfo(m.teamA);
+        lowestTotalOpponent = formatTeamInfo(m.teamB);
+        lowestTotalWickets = aWkts;
+        lowestTotalOvers = aOv;
+      }
+      if (bRuns > 0 && bRuns < lowestTotalScore) {
+        lowestTotalScore = bRuns;
+        lowestTotalMatch = m;
+        lowestTotalTeam = formatTeamInfo(m.teamB);
+        lowestTotalOpponent = formatTeamInfo(m.teamA);
+        lowestTotalWickets = bWkts;
+        lowestTotalOvers = bOv;
+      }
+
+      if (/won\s+by\s+\d+\s+wickets?/i.test(m.result || '')) {
+        const chaserIsA = aRuns >= bRuns;
+        const chased = chaserIsA ? aRuns : bRuns;
+        if (chased > bestChaseRuns) {
+          bestChaseRuns = chased;
+          bestChaseWickets = chaserIsA ? aWkts : bWkts;
+          bestChaseOvers = chaserIsA ? aOv : bOv;
+          bestChaseMatch = m;
+          bestChaseTeam = formatTeamInfo(chaserIsA ? m.teamA : m.teamB);
+          bestChaseOpp = formatTeamInfo(chaserIsA ? m.teamB : m.teamA);
+        }
+      }
+
+      if (aRuns + bRuns > maxAggRuns) {
+        maxAggRuns = aRuns + bRuns;
+        maxAggMatch = m;
+      }
+    }
+
+    if (bestChaseMatch && bestChaseRuns > 0) {
+      teamRecords.push({
+        id: 'highest_successful_chase',
+        title: 'Highest Successful Run Chase',
+        category: 'Chase Masterclass',
+        badge: '🏹 RECORD CHASE',
+        statValue: `${bestChaseRuns}/${bestChaseWickets}`,
+        statLabel: `Chased in ${bestChaseOvers} Overs`,
+        team: bestChaseTeam,
+        opponent: bestChaseOpp,
+        details: bestChaseMatch.result || 'Successful run chase',
+        date: bestChaseMatch.date || bestChaseMatch.createdAt
+      });
+    }
+
+    if (lowestTotalMatch && lowestTotalScore < 999999) {
+      teamRecords.push({
+        id: 'lowest_team_total',
+        title: 'Lowest Team Total',
+        category: 'Bowling Demolition',
+        badge: '💨 LOWEST TOTAL',
+        statValue: `${lowestTotalScore}/${lowestTotalWickets}`,
+        statLabel: `in ${lowestTotalOvers} Overs`,
+        team: lowestTotalTeam,
+        opponent: lowestTotalOpponent,
+        details: lowestTotalMatch.result || 'Match completed',
+        date: lowestTotalMatch.date || lowestTotalMatch.createdAt
+      });
+    }
+
+    if (maxAggMatch && maxAggRuns > 0) {
+      teamRecords.push({
+        id: 'highest_match_aggregate',
+        title: 'Highest Match Aggregate (Both Teams)',
+        category: 'Run-Fest Thriller',
+        badge: '🔥 HIGH SCORING',
+        statValue: `${maxAggRuns} Runs`,
+        statLabel: `${maxAggMatch.teamAScore?.runs || 0} + ${maxAggMatch.teamBScore?.runs || 0} Combined`,
+        team: formatTeamInfo(maxAggMatch.teamA),
+        opponent: formatTeamInfo(maxAggMatch.teamB),
+        details: maxAggMatch.result || 'High-scoring thriller',
+        date: maxAggMatch.date || maxAggMatch.createdAt
+      });
+    }
+
+    // 3.1e Playoff / Final Champion if recorded
+    const finalMatch = (allMatches as any[]).find((m) => m.stage === 'final');
+    if (finalMatch) {
+      const aR = Number(finalMatch.teamAScore?.runs) || 0;
+      const bR = Number(finalMatch.teamBScore?.runs) || 0;
+      const aWon = aR > bR;
+      teamRecords.push({
+        id: 'tournament_champion',
+        title: division === 'ipl' ? 'IPL Champions (Final Winner)' : 'Final Match Champion',
+        category: 'Championship Glory',
+        badge: '🏆 CHAMPION',
+        statValue: finalMatch.result || `${aWon ? finalMatch.teamA?.shortName : finalMatch.teamB?.shortName} Champions`,
+        statLabel: 'Tournament Final',
+        team: formatTeamInfo(aWon ? finalMatch.teamA : finalMatch.teamB),
+        opponent: formatTeamInfo(aWon ? finalMatch.teamB : finalMatch.teamA),
+        details: `${finalMatch.teamA?.shortName || 'Team A'} ${aR}/${finalMatch.teamAScore?.wickets || 0} vs ${finalMatch.teamB?.shortName || 'Team B'} ${bR}/${finalMatch.teamBScore?.wickets || 0}`,
+        date: finalMatch.date || finalMatch.createdAt
+      });
     }
 
     if (maxRunMarginMatch && maxRunMargin > 0) {
@@ -1992,30 +2167,23 @@ export const getCricketRecords = async (req: Request, res: Response): Promise<vo
     // 4. Fielding Records
     const fieldingRecords: any[] = [];
 
-    const mostCatchesCareerDoc = await CareerStats.findOne({
-      ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
-      'fielding.catches': { $gt: 0 }
-    })
-      .sort({ 'fielding.catches': -1 })
-      .populate('playerId')
-      .lean();
+    const topCatchesLeader = [...divLeaderArr].filter(p => p.catches > 0).sort((a, b) => b.catches - a.catches)[0];
 
-    if (mostCatchesCareerDoc) {
-      const pDoc = mostCatchesCareerDoc.playerId;
+    if (topCatchesLeader) {
+      const pDoc = userPlayerMap.get(topCatchesLeader.playerId) || { _id: topCatchesLeader.playerId, name: topCatchesLeader.playerName };
       const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-      const totalCatches = (mostCatchesCareerDoc as any).fielding?.catches || 0;
 
       fieldingRecords.push({
         id: 'most_catches_career',
-        title: 'Most Catches in Career',
+        title: division === 'ipl' ? 'Most Catches in IPL' : 'Most Catches in Career',
         category: 'Fielding Master',
         badge: '🧤 GOLDEN GLOVES',
-        statValue: `${totalCatches} Catches`,
-        statLabel: 'Career Catches',
-        player: formatPlayerDisplay(pDoc, (mostCatchesCareerDoc as any).playerName),
+        statValue: `${topCatchesLeader.catches} Catches`,
+        statLabel: `${topCatchesLeader.matches} Matches`,
+        player: formatPlayerDisplay(pDoc, topCatchesLeader.playerName),
         team: teamInfo,
         opponent: null,
-        details: `${totalCatches} catches taken in ${(mostCatchesCareerDoc as any).matches || 0} matches`,
+        details: `${topCatchesLeader.catches} catches taken in ${topCatchesLeader.matches} matches`,
         date: null
       });
     }
@@ -2053,30 +2221,23 @@ export const getCricketRecords = async (req: Request, res: Response): Promise<vo
       });
     }
 
-    const mostRunOutsDoc = await CareerStats.findOne({
-      ...(userPlayerIds.length > 0 ? { playerId: { $in: userPlayerIds } } : {}),
-      'fielding.runOuts': { $gt: 0 }
-    })
-      .sort({ 'fielding.runOuts': -1 })
-      .populate('playerId')
-      .lean();
+    const topRunOutsLeader = [...divLeaderArr].filter(p => p.runOuts > 0).sort((a, b) => b.runOuts - a.runOuts)[0];
 
-    if (mostRunOutsDoc) {
-      const pDoc = mostRunOutsDoc.playerId;
+    if (topRunOutsLeader) {
+      const pDoc = userPlayerMap.get(topRunOutsLeader.playerId) || { _id: topRunOutsLeader.playerId, name: topRunOutsLeader.playerName };
       const teamInfo = resolvePlayerTeam(pDoc, division, null, teamMap, teamByCodeMap, playerToTeamMap);
-      const totalRO = (mostRunOutsDoc as any).fielding?.runOuts || 0;
 
       fieldingRecords.push({
         id: 'most_runouts_career',
-        title: 'Most Run Outs in Career',
+        title: division === 'ipl' ? 'Most Run Outs in IPL' : 'Most Run Outs in Career',
         category: 'Direct Hit Specialist',
         badge: '🎯 DIRECT HIT',
-        statValue: `${totalRO} Run Outs`,
+        statValue: `${topRunOutsLeader.runOuts} Run Outs`,
         statLabel: 'Direct Hits',
-        player: formatPlayerDisplay(pDoc, (mostRunOutsDoc as any).playerName),
+        player: formatPlayerDisplay(pDoc, topRunOutsLeader.playerName),
         team: teamInfo,
         opponent: null,
-        details: `Deadly fielding accuracy across career`,
+        details: `Deadly fielding accuracy across ${topRunOutsLeader.matches} matches`,
         date: null
       });
     }
