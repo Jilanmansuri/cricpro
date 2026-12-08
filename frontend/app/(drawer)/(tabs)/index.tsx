@@ -159,6 +159,40 @@ export default function DashboardScreen() {
 
       <Card style={[styles.chartCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
         <View style={styles.sectionHeader}>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>CricPro AI Intelligence</Text>
+          <View style={[styles.pill, { backgroundColor: colors.accent }]}>
+            <Text style={[styles.pillText, { color: colors.primary }]}>4 Tools</Text>
+          </View>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+          {[
+            { title: 'AI Analyst', sub: 'Ask Cricket Q&A', route: '/(drawer)/ai-analyst', accent: colors.primary },
+            { title: 'Match Predictor', sub: 'ML Win Prob', route: '/(drawer)/ai-predictor', accent: colors.secondary },
+            { title: 'Fantasy XI', sub: 'Optimal Squad', route: '/(drawer)/fantasy-builder', accent: colors.gold },
+            { title: 'What-If Lab', sub: 'Simulate Overs', route: '/(drawer)/what-if-simulator', accent: colors.warning },
+          ].map((tool) => (
+            <TouchableOpacity
+              key={tool.route}
+              onPress={() => router.push(tool.route as any)}
+              style={{
+                paddingHorizontal: 14,
+                paddingVertical: 11,
+                borderRadius: 12,
+                backgroundColor: colors.surfaceLighter,
+                borderWidth: 1,
+                borderColor: tool.accent + '55',
+                minWidth: 124,
+              }}
+            >
+              <Text style={{ color: tool.accent, fontSize: 13, fontWeight: '900' }}>{tool.title}</Text>
+              <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>{tool.sub}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </Card>
+
+      <Card style={[styles.chartCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
+        <View style={styles.sectionHeader}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>Match Scoring Trend</Text>
           <View style={[styles.pill, { backgroundColor: colors.accent }]}>
             <Text style={[styles.pillText, { color: colors.primary }]}>

@@ -134,3 +134,60 @@ export const createTeamValidator = [
     .notEmpty()
     .withMessage('Team name is required'),
 ];
+
+export const analystAskValidator = [
+  body('question')
+    .trim()
+    .isLength({ min: 2, max: 600 })
+    .withMessage('Please enter a cricket analytics question between 2 and 600 characters'),
+  body('history')
+    .optional()
+    .isArray()
+    .withMessage('Conversation history must be an array'),
+];
+
+export const matchPredictValidator = [
+  body('teamAId')
+    .trim()
+    .isMongoId()
+    .withMessage('Valid teamAId is required'),
+  body('teamBId')
+    .trim()
+    .isMongoId()
+    .withMessage('Valid teamBId is required'),
+  body('overs')
+    .optional()
+    .isNumeric()
+    .withMessage('Overs must be a number'),
+];
+
+export const fantasyBuildValidator = [
+  body('budget')
+    .optional()
+    .isFloat({ min: 80, max: 150 })
+    .withMessage('Fantasy budget must be between 80 and 150 credits'),
+  body('teamIds')
+    .optional()
+    .isArray()
+    .withMessage('teamIds must be an array'),
+];
+
+export const fantasyCompareValidator = [
+  body('playerIds')
+    .isArray({ min: 1, max: 11 })
+    .withMessage('Select between 1 and 11 players to compare'),
+];
+
+export const simulatorRunValidator = [
+  body('primary.preset')
+    .isIn(['chase', 'batter_balls', 'bowler_over', 'collapse'])
+    .withMessage('Invalid simulation preset'),
+  body('primary.oversRemaining')
+    .optional()
+    .isFloat({ min: 0.1, max: 50 })
+    .withMessage('oversRemaining must be between 0.1 and 50'),
+  body('primary.ballsToFace')
+    .optional()
+    .isInt({ min: 1, max: 180 })
+    .withMessage('ballsToFace must be between 1 and 180'),
+];

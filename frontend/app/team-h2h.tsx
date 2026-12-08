@@ -205,6 +205,26 @@ export default function TeamH2HScreen() {
             </View>
           </View>
 
+          <TouchableOpacity
+            style={{
+              marginTop: 12,
+              paddingVertical: 9,
+              borderRadius: 10,
+              backgroundColor: colors.accent,
+              alignItems: 'center',
+            }}
+            onPress={() =>
+              router.push({
+                pathname: '/(drawer)/ai-predictor' as any,
+                params: { teamAId: data?.team?._id || '' },
+              })
+            }
+          >
+            <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '900' }}>
+              🔮 Open AI Match Predictor for {teamName} →
+            </Text>
+          </TouchableOpacity>
+
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
           {/* Quick Metrics Grid */}

@@ -65,6 +65,52 @@ const MatchSchema = new Schema<IMatch>(
       type: Number,
       default: 1.0,
     },
+    status: {
+      type: String,
+      enum: ['completed', 'live', 'upcoming'],
+      default: 'completed',
+      index: true,
+    },
+    toss: {
+      winner: { type: String, default: null },
+      decision: { type: String, default: null },
+    },
+    pitchType: {
+      type: String,
+      enum: ['batting', 'balanced', 'bowling_pace', 'bowling_spin', 'unknown'],
+      default: 'unknown',
+    },
+    inningsMeta: [
+      {
+        inningsNumber: { type: Number },
+        battingTeamName: { type: String },
+        extrasTotal: { type: Number },
+        oversProgression: [
+          {
+            over: { type: Number },
+            runs: { type: Number },
+            wickets: { type: Number },
+            cumulativeRuns: { type: Number },
+          },
+        ],
+        fallOfWickets: [
+          {
+            wicketNumber: { type: Number },
+            score: { type: Number },
+            over: { type: Number },
+            batter: { type: String },
+          },
+        ],
+        phaseBreakdown: {
+          powerplayRuns: { type: Number },
+          powerplayWickets: { type: Number },
+          middleRuns: { type: Number },
+          middleWickets: { type: Number },
+          deathRuns: { type: Number },
+          deathWickets: { type: Number },
+        },
+      },
+    ],
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: 'User',

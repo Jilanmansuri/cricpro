@@ -138,6 +138,9 @@ class ClientCacheManager {
       this.invalidatePrefix('rankings_'),
       this.invalidatePrefix('player_career_'),
       this.invalidatePrefix('player_history_'),
+      this.invalidatePrefix('player_dna_'),
+      this.invalidatePrefix('match_momentum_'),
+      this.invalidatePrefix('fantasy_pool_'),
     ]);
   }
 }

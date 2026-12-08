@@ -59,6 +59,10 @@ class CacheManager {
     this.invalidatePrefix('reigns_');
     this.invalidatePrefix('career_');
     this.invalidatePrefix('history_');
+    this.invalidatePrefix('dna_');
+    this.invalidatePrefix('momentum_');
+    this.invalidatePrefix('predictor_eval_');
+    this.invalidatePrefix('fantasy_pool_');
   }
 
   /**

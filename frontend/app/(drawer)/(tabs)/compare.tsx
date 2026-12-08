@@ -17,6 +17,9 @@ import Card from '../../../components/Card';
 import Avatar from '../../../components/Avatar';
 import { SearchIcon } from '../../../components/Icons';
 import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../../../components/StateViews';
+import { RadarChart } from '../../../components/Charts';
+import { getPlayerDna } from '../../../services/intelligenceService';
+import { PlayerDnaData } from '../../../types/cricket';
 import { getDisplayPlayerName } from '../../../services/nameMappingService';
 import { calcBattingAvg, calcEconomy, calcStrikeRate } from '../../../utils/cricketStats';
 import api from '../../../services/api';
@@ -64,6 +67,8 @@ export default function PlayerComparisonTab() {
 
   const [player1Data, setPlayer1Data] = useState<any | null>(null);
   const [player2Data, setPlayer2Data] = useState<any | null>(null);
+  const [dna1, setDna1] = useState<PlayerDnaData | null>(null);
+  const [dna2, setDna2] = useState<PlayerDnaData | null>(null);
 
   const [category, setCategory] = useState<'all' | 'batting' | 'bowling'>('all');
 
@@ -110,9 +115,11 @@ export default function PlayerComparisonTab() {
       const seq = ++careerSeqRef.current;
 
       try {
-        const [res1, res2] = await Promise.all([
+        const [res1, res2, dnaRes1, dnaRes2] = await Promise.all([
           player1Id ? api.get(`/players/${player1Id}/career`).catch(() => null) : null,
           player2Id ? api.get(`/players/${player2Id}/career`).catch(() => null) : null,
+          player1Id ? getPlayerDna(player1Id, 'ALL').catch(() => null) : null,
+          player2Id ? getPlayerDna(player2Id, 'ALL').catch(() => null) : null,
         ]);
         if (seq !== careerSeqRef.current) return;
 
@@ -122,6 +129,8 @@ export default function PlayerComparisonTab() {
         if (res2?.data?.success) {
           setPlayer2Data(res2.data.data);
         }
+        setDna1(dnaRes1 || null);
+        setDna2(dnaRes2 || null);
       } catch (err) {
         if (seq === careerSeqRef.current) {
           console.error('Error fetching compare player careers:', err);
@@ -611,6 +620,19 @@ export default function PlayerComparisonTab() {
             </TouchableOpacity>
           ))}
         </View>
+
+        {/* DNA Radar Overlay Comparison */}
+        {dna1 && dna2 && dna1.radarDimensions?.length >= 3 && dna2.radarDimensions?.length >= 3 ? (
+          <View style={{ marginBottom: 8 }}>
+            <RadarChart
+              title="Player DNA Skill Overlay"
+              dimensions={dna1.radarDimensions}
+              secondaryDimensions={dna2.radarDimensions}
+              primaryName={dna1.player.name}
+              secondaryName={dna2.player.name}
+            />
+          </View>
+        ) : null}
 
         {/* Metric Comparison Cards */}
         <View style={styles.metricsContainer}>

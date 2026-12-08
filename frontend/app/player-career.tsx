@@ -14,6 +14,9 @@ import { LineChart } from '../components/Charts';
 import TeamLogo from '../components/TeamLogo';
 import { clientCache } from '../services/cache';
 import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
+import { PlayerDnaCard } from '../components/intelligence/PlayerDnaCard';
+import { getPlayerDna } from '../services/intelligenceService';
+import { PlayerDnaData } from '../types/cricket';
 import { addCricketOvers, toBalls } from '../utils/cricketStats';
 
 type FormatFilter = 'ALL' | 'T20' | 'ODI';
@@ -42,6 +45,9 @@ export default function PlayerCareerScreen() {
   const [isLoading, setIsLoading] = useState(Boolean(playerId && !cachedCareer));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedFormat, setSelectedFormat] = useState<FormatFilter>('ALL');
+  const [dnaData, setDnaData] = useState<PlayerDnaData | null>(null);
+  const [dnaLoading, setDnaLoading] = useState(false);
+  const [dnaError, setDnaError] = useState<string | null>(null);
   const [milestonesCategory, setMilestonesCategory] = useState<'batting' | 'bowling'>(() => {
     const batRuns = cachedCareer?.career?.batting?.runs || 0;
     const bowlWkts = cachedCareer?.career?.bowling?.wickets || 0;
@@ -125,6 +131,20 @@ export default function PlayerCareerScreen() {
     }
   }, [playerId]);
 
+  const loadDna = useCallback(async (fmt: FormatFilter) => {
+    if (!playerId) return;
+    setDnaLoading(true);
+    setDnaError(null);
+    try {
+      const res = await getPlayerDna(playerId, fmt);
+      setDnaData(res);
+    } catch (err: any) {
+      setDnaError(err?.response?.data?.message || 'Unable to compute Player DNA.');
+    } finally {
+      setDnaLoading(false);
+    }
+  }, [playerId]);
+
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -136,6 +156,18 @@ export default function PlayerCareerScreen() {
       active = false;
     };
   }, [fetchProfile]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        loadDna(selectedFormat);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadDna, selectedFormat]);
 
   const filteredHistory = useMemo(() => {
     if (selectedFormat === 'ALL') return history;
@@ -1032,6 +1064,42 @@ export default function PlayerCareerScreen() {
           </Card>
         </View>
       )}
+
+      {/* 4B. Player DNA Intelligence & Quick AI Analyst Link */}
+      <PlayerDnaCard
+        dna={dnaData}
+        loading={dnaLoading}
+        error={dnaError}
+        onRetry={() => loadDna(selectedFormat)}
+        onSelectSimilarPlayer={(simId) =>
+          router.push({ pathname: '/player-career', params: { id: simId } })
+        }
+      />
+      <TouchableOpacity
+        style={{
+          marginTop: 4,
+          marginBottom: 14,
+          paddingVertical: 11,
+          borderRadius: 12,
+          backgroundColor: colors.accent,
+          borderWidth: 1,
+          borderColor: colors.primary + '55',
+          alignItems: 'center',
+        }}
+        onPress={() =>
+          router.push({
+            pathname: '/(drawer)/ai-analyst' as any,
+            params: {
+              playerId: playerId || '',
+              prompt: `Analyze ${playerData?.player?.fullName || playerData?.player?.name || 'this player'} across formats`,
+            },
+          })
+        }
+      >
+        <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '900' }}>
+          Ask AI Cricket Analyst About This Player
+        </Text>
+      </TouchableOpacity>
 
       {/* 5. Batting Statistics Card */}
       <Text style={[styles.sectionHeading, { color: colors.text }]}>Batting Statistics ({selectedFormat})</Text>

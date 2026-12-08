@@ -1,7 +1,7 @@
 FROM node:20-alpine
 
-# Install Sharp dependencies inside Alpine
-RUN apk add --no-cache libc6-compat
+# Install Sharp & Python scikit-learn dependencies inside Alpine
+RUN apk add --no-cache libc6-compat python3 py3-pip py3-scikit-learn py3-numpy py3-joblib
 
 WORKDIR /app
 

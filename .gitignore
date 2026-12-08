@@ -3,3 +3,7 @@ node_modules/
 dist/
 *.log
 frontend.zip
+backend/ml/.venv/
+backend/ml/__pycache__/
+backend/ml/tmp_*.json
+backend/ml/artifacts/

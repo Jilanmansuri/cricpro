@@ -539,6 +539,25 @@ export class MatchService {
           if (payload.format) match.format = payload.format;
           if (validTournamentId) match.tournamentId = validTournamentId;
           if (userId && !match.createdBy) match.createdBy = userId;
+          if (matchInfo.toss && (matchInfo.toss.winner || matchInfo.toss.decision)) {
+            match.toss = matchInfo.toss;
+          }
+          if (matchInfo.pitchType) {
+            match.pitchType = matchInfo.pitchType;
+          }
+          if (matchInfo.status) {
+            match.status = matchInfo.status;
+          }
+          if (Array.isArray(payload.innings) && payload.innings.length > 0) {
+            match.inningsMeta = payload.innings.map((inn: any, idx: number) => ({
+              inningsNumber: inn.inningsNumber || idx + 1,
+              battingTeamName: inn.battingTeam || '',
+              extrasTotal: getExtrasTotal(inn.extras || {}),
+              oversProgression: Array.isArray(inn.oversProgression) ? inn.oversProgression : undefined,
+              fallOfWickets: Array.isArray(inn.fallOfWickets) ? inn.fallOfWickets : undefined,
+              phaseBreakdown: inn.phaseBreakdown || undefined,
+            }));
+          }
           await match.save();
 
           // Delete old playerMatchStats for this match before re-inserting
@@ -589,6 +608,19 @@ export class MatchService {
           mvp: mvpPlayerId,
           scorecardUrl: payload.scorecardUrl || undefined,
           ocrConfidence: Number(ocrConfidence) || 1.0,
+          status: matchInfo.status || 'completed',
+          toss: matchInfo.toss && (matchInfo.toss.winner || matchInfo.toss.decision) ? matchInfo.toss : undefined,
+          pitchType: matchInfo.pitchType || 'unknown',
+          inningsMeta: Array.isArray(payload.innings) && payload.innings.length > 0
+            ? payload.innings.map((inn: any, idx: number) => ({
+                inningsNumber: inn.inningsNumber || idx + 1,
+                battingTeamName: inn.battingTeam || '',
+                extrasTotal: getExtrasTotal(inn.extras || {}),
+                oversProgression: Array.isArray(inn.oversProgression) ? inn.oversProgression : undefined,
+                fallOfWickets: Array.isArray(inn.fallOfWickets) ? inn.fallOfWickets : undefined,
+                phaseBreakdown: inn.phaseBreakdown || undefined,
+              }))
+            : undefined,
           createdBy: userId ? new Types.ObjectId(userId) : undefined
         });
       }

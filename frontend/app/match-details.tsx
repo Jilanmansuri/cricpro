@@ -16,6 +16,9 @@ import { useTheme } from '../components/Theme';
 import Card from '../components/Card';
 import TeamLogo from '../components/TeamLogo';
 import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
+import { MatchMomentumView } from '../components/intelligence/MatchMomentumView';
+import { getMatchMomentum } from '../services/intelligenceService';
+import { MatchMomentumData } from '../types/cricket';
 import { exportBase64Document } from '../utils/fileExport';
 import { clientCache } from '../services/cache';
 import api from '../services/api';
@@ -33,7 +36,10 @@ export default function MatchDetailsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [matchData, setMatchData] = useState<any | null>(null);
   const [playerStats, setPlayerStats] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<'summary' | 'scorecard' | 'commentary'>('summary');
+  const [activeTab, setActiveTab] = useState<'summary' | 'scorecard' | 'momentum'>('summary');
+  const [momentumData, setMomentumData] = useState<MatchMomentumData | null>(null);
+  const [momentumLoading, setMomentumLoading] = useState(false);
+  const [momentumError, setMomentumError] = useState<string | null>(null);
   const [activeTeamTab, setActiveTeamTab] = useState<'teamA' | 'teamB'>('teamA');
   const [isExporting, setIsExporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -68,17 +74,32 @@ export default function MatchDetailsScreen() {
     }
   }, [matchId]);
 
+  const loadMomentum = useCallback(async () => {
+    if (!matchId) return;
+    setMomentumLoading(true);
+    setMomentumError(null);
+    try {
+      const data = await getMatchMomentum(matchId);
+      setMomentumData(data);
+    } catch (err: any) {
+      setMomentumError(err?.response?.data?.message || 'Unable to analyze match momentum.');
+    } finally {
+      setMomentumLoading(false);
+    }
+  }, [matchId]);
+
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (active) {
         loadMatchDetails();
+        loadMomentum();
       }
     });
     return () => {
       active = false;
     };
-  }, [loadMatchDetails]);
+  }, [loadMatchDetails, loadMomentum]);
 
   const handleBack = useCallback(() => {
     if (router.canGoBack()) {
@@ -374,14 +395,14 @@ export default function MatchDetailsScreen() {
 
         {/* Navigation Tabs */}
         <View style={[styles.tabBar, { borderBottomColor: colors.border }]}>
-          {(['summary', 'scorecard', 'commentary'] as const).map((tab) => (
+          {(['summary', 'scorecard', 'momentum'] as const).map((tab) => (
             <TouchableOpacity
               key={tab}
               onPress={() => setActiveTab(tab)}
               style={[styles.tabItem, activeTab === tab && { borderBottomColor: colors.primary }]}
             >
               <Text style={[styles.tabLabel, { color: activeTab === tab ? colors.primary : colors.textMuted }]}>
-                {tab.toUpperCase()}
+                {tab === 'momentum' ? 'MOMENTUM AI' : tab.toUpperCase()}
               </Text>
             </TouchableOpacity>
           ))}
@@ -440,6 +461,21 @@ export default function MatchDetailsScreen() {
                   </Text>
                 </View>
               )}
+
+              <TouchableOpacity
+                style={{
+                  marginTop: 12,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: colors.accent,
+                  alignItems: 'center',
+                }}
+                onPress={() => setActiveTab('momentum')}
+              >
+                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '900' }}>
+                  Analyze Match Momentum & Turning Points →
+                </Text>
+              </TouchableOpacity>
             </Card>
 
             {/* Export & Share Scorecard */}
@@ -658,15 +694,39 @@ export default function MatchDetailsScreen() {
           </View>
         )}
 
-        {/* Tab 3: Commentary */}
-        {activeTab === 'commentary' && (
+        {/* Tab 3: Match Momentum Analyzer */}
+        {activeTab === 'momentum' && (
           <View style={styles.tabContent}>
-            <Card style={styles.commentaryCard}>
-              <Text style={[styles.comTitle, { color: colors.text }]}>Ball-by-Ball Match Insights</Text>
-              <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 20 }}>
-                Detailed ball-by-ball commentary feeds are automatically generated during live cricket sessions. For scanned and imported paper scorecards, verified batting and bowling records are compiled under the Scorecard tab.
+            <MatchMomentumView
+              momentum={momentumData}
+              loading={momentumLoading}
+              error={momentumError}
+              onRetry={loadMomentum}
+            />
+            <TouchableOpacity
+              style={{
+                marginTop: 12,
+                paddingVertical: 11,
+                borderRadius: 12,
+                backgroundColor: colors.accent,
+                borderWidth: 1,
+                borderColor: colors.primary + '55',
+                alignItems: 'center',
+              }}
+              onPress={() =>
+                router.push({
+                  pathname: '/(drawer)/ai-analyst' as any,
+                  params: {
+                    matchId: matchId || '',
+                    prompt: `Analyze key performances in ${matchData.teamA?.name || 'Team A'} vs ${matchData.teamB?.name || 'Team B'}`,
+                  },
+                })
+              }
+            >
+              <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '900' }}>
+                Ask AI Analyst About This Match
               </Text>
-            </Card>
+            </TouchableOpacity>
           </View>
         )}
       </ScrollView>

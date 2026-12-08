@@ -173,6 +173,34 @@ export default function DrawerLayout() {
           </TouchableOpacity>
 
           <TouchableOpacity
+            style={[styles.menuItem, pathname.includes('ai-analyst') && { backgroundColor: colors.surfaceLighter }]}
+            onPress={() => handleNavigate('/(drawer)/ai-analyst')}
+          >
+            <Text style={[styles.menuText, { color: pathname.includes('ai-analyst') ? colors.primary : colors.text }]}>🧠 AI Cricket Analyst</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.menuItem, pathname.includes('ai-predictor') && { backgroundColor: colors.surfaceLighter }]}
+            onPress={() => handleNavigate('/(drawer)/ai-predictor')}
+          >
+            <Text style={[styles.menuText, { color: pathname.includes('ai-predictor') ? colors.secondary : colors.text }]}>🔮 AI Match Predictor</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.menuItem, pathname.includes('fantasy-builder') && { backgroundColor: colors.surfaceLighter }]}
+            onPress={() => handleNavigate('/(drawer)/fantasy-builder')}
+          >
+            <Text style={[styles.menuText, { color: pathname.includes('fantasy-builder') ? colors.primary : colors.text }]}>🏅 AI Fantasy XI</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.menuItem, pathname.includes('what-if-simulator') && { backgroundColor: colors.surfaceLighter }]}
+            onPress={() => handleNavigate('/(drawer)/what-if-simulator')}
+          >
+            <Text style={[styles.menuText, { color: pathname.includes('what-if-simulator') ? colors.warning : colors.text }]}>⚡ What-If Simulator</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={[styles.menuItem, pathname.includes('teams') && { backgroundColor: colors.surfaceLighter }]}
             onPress={() => handleNavigate('/(drawer)/teams')}
           >

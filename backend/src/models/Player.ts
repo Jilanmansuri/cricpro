@@ -41,6 +41,25 @@ const PlayerSchema = new Schema<IPlayer>(
       type: String,
       default: '',
     },
+    role: {
+      type: String,
+      enum: ['batsman', 'bowler', 'allrounder', 'wicketkeeper'],
+    },
+    battingStyle: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    bowlingStyle: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    bowlingType: {
+      type: String,
+      enum: ['pace', 'spin', 'unknown'],
+      default: 'unknown',
+    },
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: 'User',

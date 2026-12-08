@@ -258,3 +258,275 @@ export interface MilestonesSummary {
   highestIndividualScore?: { name: string; runs?: number; balls?: number; label?: string } | null;
   suggestedMvp?: string | null;
 }
+
+export interface AnalystChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  engine?: 'gemini-grounded' | 'database-deterministic';
+  verifiedFactsCount?: number;
+  dataLimitations?: string[];
+  comparisonTable?: {
+    title: string;
+    headers: string[];
+    rows: string[][];
+  } | null;
+  chartData?: {
+    title: string;
+    unit?: string;
+    items: Array<{ label: string; value: number; secondaryValue?: number }>;
+  } | null;
+  followUpSuggestions?: string[];
+}
+
+export interface PlayerDnaData {
+  player: {
+    _id: string;
+    name: string;
+    fullName?: string;
+    country?: string;
+    inferredRole: 'WK' | 'BAT' | 'AR' | 'BOWL';
+    roleIsInferred: boolean;
+  };
+  format: string;
+  sampleSize: { matches: number; battingInnings: number; bowlingInnings: number };
+  battingDna: {
+    runs: number;
+    balls: number;
+    fours: number;
+    sixes: number;
+    highestScore: number;
+    notOuts: number;
+    average: number;
+    strikeRate: number;
+    boundaryPercentage: number;
+    boundaryBallRate: number;
+    dotBallPercentage: { available: boolean; value: number | null; note: string };
+    phasePerformance: { available: boolean; reason: string };
+    paceVsSpin: { available: boolean; note: string };
+  };
+  bowlingDna: {
+    overs: number;
+    legalBalls: number;
+    wickets: number;
+    runsConceded: number;
+    maidens: number;
+    economyRate: number;
+    bowlingAverage: number;
+    bowlingStrikeRate: number;
+    wicketsPerMatch: number;
+    phasePerformance: { available: boolean; reason: string };
+  };
+  radarDimensions: Array<{ label: string; score: number }>;
+  consistencyScore: number;
+  trends: {
+    direction: 'Rising' | 'Steady' | 'Dipping' | 'Insufficient Sample';
+    recentAvgRuns: number;
+    careerAvgRuns: number;
+    recentStrikeRate: number;
+    recentEconomy: number;
+    points: Array<{ label: string; runs: number; strikeRate: number; wickets: number; economy: number }>;
+  };
+  profile: {
+    playingStyle: string;
+    playingStyleIsInferred: boolean;
+    strengths: Array<{ text: string; isInferred: boolean }>;
+    weaknesses: Array<{ text: string; isInferred: boolean }>;
+    recommendations: string[];
+  };
+  similarPlayers: Array<{
+    playerId: string;
+    name: string;
+    similarityPct: number;
+    average: number;
+    strikeRate: number;
+    wickets: number;
+    economy: number;
+  }>;
+  dataAvailability: string[];
+}
+
+export interface MatchMomentumPoint {
+  over: number;
+  teamARuns: number;
+  teamAWickets: number;
+  teamACumulative: number;
+  teamACrr: number;
+  teamBRuns: number;
+  teamBWickets: number;
+  teamBCumulative: number;
+  teamBCrr: number;
+  requiredRunRate: number | null;
+  battingMomentum: number;
+  bowlingPressure: number;
+}
+
+export interface MatchMomentumData {
+  matchId: string;
+  status: 'completed' | 'live' | 'upcoming';
+  isLive: boolean;
+  liveUpdateAvailable: boolean;
+  dataMode: 'recorded_overs' | 'scorecard_derived';
+  modeNotice: string;
+  format: string;
+  totalOversLimit: number;
+  teamA: { name: string; runs: number; wickets: number; overs: number; runRate: number };
+  teamB: { name: string; runs: number; wickets: number; overs: number; runRate: number };
+  projectedScore: {
+    innings: 1 | 2;
+    teamName: string;
+    atCurrentRunRate: number;
+    requiredRunRate: number | null;
+  };
+  overProgression: MatchMomentumPoint[];
+  turningPoints: Array<{
+    over: number;
+    innings: 1 | 2;
+    teamName: string;
+    headline: string;
+    impactScore: number;
+    description: string;
+  }>;
+  highlights: {
+    bestBattingOverOrSpell: string;
+    mostEconomicalSpell: string;
+    mostExpensiveSpellOrOver: string;
+  };
+  summary: string;
+}
+
+export interface MatchPredictionData {
+  isPrediction: true;
+  sufficientData: boolean;
+  disclaimer: string;
+  limitationReason?: string;
+  availableMatches?: number;
+  minRequiredMatches?: number;
+  teamA: {
+    _id: string;
+    name: string;
+    winProbability?: number;
+    recentWinRate?: number;
+    avgScore?: number;
+  };
+  teamB: {
+    _id: string;
+    name: string;
+    winProbability?: number;
+    recentWinRate?: number;
+    avgScore?: number;
+  };
+  venue?: { _id: string; name: string } | null;
+  expectedScoreRange?: {
+    low: number;
+    expected: number;
+    high: number;
+    maeMargin: number;
+  };
+  confidence?: {
+    score: number;
+    tier: 'High' | 'Moderate' | 'Low';
+  };
+  importantFactors?: Array<{
+    factorKey: string;
+    factorLabel: string;
+    rawDiff: number;
+    impactScore: number;
+    favors: 'Team A' | 'Team B' | 'Neutral';
+  }>;
+  observedHeadToHead?: {
+    played: number;
+    teamAWins: number;
+    teamBWins: number;
+  };
+  keyPlayers?: {
+    teamA: { teamName: string; topBatters: any[]; topBowlers: any[] };
+    teamB: { teamName: string; topBatters: any[]; topBowlers: any[] };
+  };
+  modelEvaluation?: {
+    trained: boolean;
+    sufficientData: boolean;
+    sampleCount: number;
+    minRequiredSamples: number;
+    algorithm?: string;
+    metrics?: {
+      accuracy: number;
+      rocAuc: number;
+      brierScore: number;
+      logLoss: number;
+      scoreMae: number;
+    };
+    trainedAt?: string;
+  };
+}
+
+export type FantasyRole = 'WK' | 'BAT' | 'AR' | 'BOWL';
+
+export interface FantasyPoolPlayer {
+  playerId: string;
+  name: string;
+  teamName: string;
+  teamId: string;
+  role: FantasyRole;
+  credits: number;
+  projectedPoints: number;
+  recentFormPoints: number;
+  stats: {
+    matches: number;
+    runs: number;
+    battingAverage: number;
+    strikeRate: number;
+    wickets: number;
+    economy: number;
+    catches: number;
+  };
+}
+
+export interface FantasyTeamCombination {
+  strategy: 'balanced' | 'batting_heavy' | 'bowling_attack';
+  label: string;
+  totalCredits: number;
+  remainingBudget: number;
+  projectedTotalPoints: number;
+  captain: { playerId: string; name: string; multiplier: number };
+  viceCaptain: { playerId: string; name: string; multiplier: number };
+  roleBreakdown: Record<FantasyRole, number>;
+  teamBreakdown: Array<{ teamName: string; count: number }>;
+  players: FantasyPoolPlayer[];
+}
+
+export interface ScenarioInputPayload {
+  label?: string;
+  preset: 'chase' | 'batter_balls' | 'bowler_over' | 'collapse';
+  format?: 'T20' | 'ODI';
+  targetRuns?: number;
+  oversRemaining?: number;
+  ballsToFace?: number;
+  wicketsLost?: number;
+  currentScore?: number;
+  batterId?: string;
+  bowlerId?: string;
+}
+
+export interface SimulationOutcome {
+  label: string;
+  isHypothetical: true;
+  disclaimer: string;
+  inputs: ScenarioInputPayload;
+  requiredRunRate: number | null;
+  projectedRunsAdded: { p10: number; median: number; p90: number; mean: number };
+  projectedFinalTotal?: { p10: number; median: number; p90: number };
+  successProbabilityPct: number | null;
+  wicketRiskPct: number;
+  historicalBasis: {
+    batter?: { name: string; innings: number; strikeRate: number; average: number; note?: string } | null;
+    bowler?: { name: string; innings: number; economy: number; wicketsPerMatch: number; note?: string } | null;
+    baselineRunRateUsed: number;
+  };
+  historicalComparables: Array<{
+    playerName: string;
+    performance: string;
+    matchContext: string;
+    date: string;
+  }>;
+}

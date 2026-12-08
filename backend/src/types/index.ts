@@ -81,6 +81,10 @@ export interface IPlayer extends Document {
   iplTeamId?: string;
   aliases: string[];
   profilePic?: string;
+  role?: 'batsman' | 'bowler' | 'allrounder' | 'wicketkeeper';
+  battingStyle?: string;
+  bowlingStyle?: string;
+  bowlingType?: 'pace' | 'spin' | 'unknown';
   createdBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -174,6 +178,37 @@ export interface IMatch extends Document {
   mvp?: Types.ObjectId;
   scorecardUrl?: string;
   ocrConfidence?: number;
+  status?: 'completed' | 'live' | 'upcoming';
+  toss?: {
+    winner?: string | null;
+    decision?: string | null;
+  };
+  pitchType?: 'batting' | 'balanced' | 'bowling_pace' | 'bowling_spin' | 'unknown';
+  inningsMeta?: Array<{
+    inningsNumber: number;
+    battingTeamName?: string;
+    extrasTotal?: number;
+    oversProgression?: Array<{
+      over: number;
+      runs: number;
+      wickets: number;
+      cumulativeRuns?: number;
+    }>;
+    fallOfWickets?: Array<{
+      wicketNumber: number;
+      score: number;
+      over?: number;
+      batter?: string;
+    }>;
+    phaseBreakdown?: {
+      powerplayRuns?: number;
+      powerplayWickets?: number;
+      middleRuns?: number;
+      middleWickets?: number;
+      deathRuns?: number;
+      deathWickets?: number;
+    };
+  }>;
   createdBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
