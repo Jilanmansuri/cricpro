@@ -698,6 +698,11 @@ export class MatchService {
           let f100 = bat.fastestHundredBalls ? Number(bat.fastestHundredBalls) : null;
           if (!f100 || f100 <= 0) f100 = null;
 
+          // Auto-correct swapped milestone balls (a batter always reaches 50 before 100)
+          if (runs >= 100 && f50 && f100 && f50 > f100) {
+            [f50, f100] = [f100, f50];
+          }
+
           playerStatsMap.set(key, {
             name: bat.name.trim(),
             batting: {

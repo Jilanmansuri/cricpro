@@ -681,14 +681,24 @@ export default function ManualMatchEntry() {
   }, []);
 
   const updateBowlerMilestone = useCallback(
-    (id: string, field: 'hattricks' | 'fiveWickets', value: string, isTeamA?: boolean) => {
+    (id: string, field: 'hattricks' | 'fiveWickets', value: string, isTeamA?: boolean, bowlerName?: string) => {
+      const cleanVal = value.replace(/[^0-9]/g, '');
+      const applyUpdate = (rows: UploadBowlerRow[]) =>
+        rows.map((b) => {
+          if (id && b.id === id) return { ...b, [field]: cleanVal };
+          if (!id && bowlerName && b.name.trim().toLowerCase() === bowlerName.trim().toLowerCase()) {
+            return { ...b, [field]: cleanVal };
+          }
+          return b;
+        });
+
       if (isTeamA) {
-        updateTeamABowler(id, field, value);
+        setTeamABowling(applyUpdate);
       } else {
-        updateBowler(id, field, value);
+        setBowling(applyUpdate);
       }
     },
-    [updateBowler, updateTeamABowler]
+    []
   );
 
   const onBlurPlayerMap = useCallback(
@@ -1799,39 +1809,40 @@ export default function ManualMatchEntry() {
                           </View>
 
                           {/* Editable Hat-trick and 5W Haul Inputs */}
-                          <View style={[styles.milestoneInputSection, { borderTopColor: '#10b98130', flexDirection: 'row', gap: 10 }]}>
+                          <View style={[styles.milestoneInputSection, { borderTopColor: '#10b98130', flexDirection: 'column', alignItems: 'stretch', gap: 10 }]}>
                             {/* Hat-trick Input / Quick Toggle */}
-                            <View style={{ flex: 1 }}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                                <Text style={{ fontSize: 11, fontWeight: '800', color: '#10b981' }}>
+                            <View style={{ width: '100%' }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                                <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#10b981' }}>
                                   🎩 Hat-trick li?
                                 </Text>
-                                <Text style={{ fontSize: 9.5, color: colors.textMuted }}>
+                                <Text style={{ fontSize: 10, color: colors.textMuted }}>
                                   (3 balls 3 wkts)
                                 </Text>
                               </View>
                               <View style={styles.inlineInputGroup}>
                                 <TextInput
-                                  style={[styles.milestoneInput, { backgroundColor: colors.surface, color: colors.text, borderColor: '#10b98160' }]}
+                                  style={[styles.milestoneInput, { flex: 0, width: 64, textAlign: 'center', backgroundColor: colors.surface, color: colors.text, borderColor: '#10b98160' }]}
                                   value={String(bw.hattricks ?? '0')}
-                                  onChangeText={val => updateBowlerMilestone(bw.id, 'hattricks', val, bw.isTeamA)}
+                                  onChangeText={val => updateBowlerMilestone(bw.id, 'hattricks', val, bw.isTeamA, bw.name)}
                                   placeholder="0"
                                   placeholderTextColor={colors.textMuted}
                                   keyboardType="numeric"
                                 />
                                 <TouchableOpacity
                                   activeOpacity={0.7}
+                                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                   onPress={() => {
                                     const nextVal = hasHatTrick ? '0' : '1';
-                                    updateBowlerMilestone(bw.id, 'hattricks', nextVal, bw.isTeamA);
+                                    updateBowlerMilestone(bw.id, 'hattricks', nextVal, bw.isTeamA, bw.name);
                                   }}
                                   style={[
                                     styles.inlineInputBadge,
-                                    { backgroundColor: hasHatTrick ? '#10b981' : '#10b98125' }
+                                    { flex: 1, backgroundColor: hasHatTrick ? '#10b981' : '#10b98125', borderWidth: 1, borderColor: '#10b98160' }
                                   ]}
                                 >
-                                  <Text style={{ color: hasHatTrick ? '#fff' : '#10b981', fontWeight: '900', fontSize: 11 }}>
-                                    {hasHatTrick ? '✓ 1 HAT-TRICK' : '+ ADD 1'}
+                                  <Text style={{ color: hasHatTrick ? '#fff' : '#10b981', fontWeight: '900', fontSize: 12 }}>
+                                    {hasHatTrick ? `✓ ${bw.hattricks} HAT-TRICK ADDED` : '+ ADD HAT-TRICK (1)'}
                                   </Text>
                                 </TouchableOpacity>
                               </View>
@@ -1839,26 +1850,26 @@ export default function ManualMatchEntry() {
 
                             {/* 5-Wicket Haul confirmation box (if wickets >= 5) */}
                             {isFiveW && (
-                              <View style={{ flex: 1 }}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#f59e0b' }}>
+                              <View style={{ width: '100%' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#f59e0b' }}>
                                     🔥 5W Haul
                                   </Text>
-                                  <Text style={{ fontSize: 9.5, color: colors.textMuted }}>
+                                  <Text style={{ fontSize: 10, color: colors.textMuted }}>
                                     (Auto-detected)
                                   </Text>
                                 </View>
                                 <View style={styles.inlineInputGroup}>
                                   <TextInput
-                                    style={[styles.milestoneInput, { backgroundColor: colors.surface, color: colors.text, borderColor: '#f59e0b60' }]}
+                                    style={[styles.milestoneInput, { flex: 0, width: 64, textAlign: 'center', backgroundColor: colors.surface, color: colors.text, borderColor: '#f59e0b60' }]}
                                     value={String(bw.fiveWickets ?? '1')}
-                                    onChangeText={val => updateBowlerMilestone(bw.id, 'fiveWickets', val, bw.isTeamA)}
+                                    onChangeText={val => updateBowlerMilestone(bw.id, 'fiveWickets', val, bw.isTeamA, bw.name)}
                                     placeholder="1"
                                     placeholderTextColor={colors.textMuted}
                                     keyboardType="numeric"
                                   />
-                                  <View style={[styles.inlineInputBadge, { backgroundColor: '#f59e0b25' }]}>
-                                    <Text style={{ color: '#f59e0b', fontWeight: '900', fontSize: 11 }}>5W</Text>
+                                  <View style={[styles.inlineInputBadge, { flex: 1, backgroundColor: '#f59e0b25' }]}>
+                                    <Text style={{ color: '#f59e0b', fontWeight: '900', fontSize: 12 }}>5W HAUL</Text>
                                   </View>
                                 </View>
                               </View>

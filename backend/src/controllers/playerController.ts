@@ -307,6 +307,8 @@ export const getPlayerHistory = async (req: Request, res: Response): Promise<voi
           maidens,
           runsConceded,
           wickets,
+          fiveWickets: Number(stats.bowling?.fiveWickets) || 0,
+          hattricks: Number(stats.bowling?.hattricks) || 0,
           economy: bowlEcon,
           didNotBowl: !!stats.bowling?.didNotBowl
         },
