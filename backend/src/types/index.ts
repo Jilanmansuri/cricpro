@@ -143,6 +143,8 @@ export interface IPointsTable extends Document {
   tied: number;
   nrr: number;
   points: number;
+  isManualOverride?: boolean;
+  source?: string;
   createdAt: Date;
   updatedAt: Date;
 }

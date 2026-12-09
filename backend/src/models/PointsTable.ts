@@ -21,6 +21,8 @@ const PointsTableSchema = new Schema<IPointsTable>(
     tied: { type: Number, default: 0 },
     nrr: { type: Number, default: 0 },
     points: { type: Number, default: 0 },
+    isManualOverride: { type: Boolean, default: false },
+    source: { type: String, trim: true },
   },
   {
     timestamps: true,

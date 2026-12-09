@@ -336,6 +336,15 @@ export class StatsService {
   }
 
   public async recalculateTournamentPointsTable(tournamentId: Types.ObjectId): Promise<void> {
+    // Preserve official / screenshot-seeded league standings when locked for this tournament
+    const lockedCount = await this.pointsTableRepository.count({
+      tournamentId,
+      isManualOverride: true,
+    });
+    if (lockedCount > 0) {
+      return;
+    }
+
     const matches = await this.matchRepository.find({ tournamentId }, { populate: ['teamA', 'teamB'] });
 
     const teamIds = new Set<string>();

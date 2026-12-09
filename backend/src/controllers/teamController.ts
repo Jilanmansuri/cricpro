@@ -4,8 +4,9 @@ import { TeamRepository } from '../repositories/TeamRepository';
 import { TeamMatchingService } from '../services/TeamMatchingService';
 import { Team } from '../models/Team';
 import { Match } from '../models/Match';
+import { PointsTable } from '../models/PointsTable';
+import { Tournament } from '../models/Tournament';
 import '../models/Venue';
-import '../models/Tournament';
 import { RatingService } from '../services/RatingService';
 
 const teamRepository = new TeamRepository();
@@ -663,7 +664,61 @@ const buildIplOverviewData = async (userId?: any, tournamentId?: string) => {
 
   const leagueMatchesOnly = matches.filter((m: any) => !m.stage || m.stage === 'league');
   const standingsMatches = leagueMatchesOnly.length > 0 ? leagueMatchesOnly : matches;
-  const pointsTable = computeStandingsForTeams(iplTeams, standingsMatches);
+  let pointsTable = computeStandingsForTeams(iplTeams, standingsMatches);
+
+  let resolvedTournamentId: Types.ObjectId | null =
+    tournamentId && Types.ObjectId.isValid(tournamentId) ? new Types.ObjectId(tournamentId) : null;
+  if (!resolvedTournamentId) {
+    const activeIplTourney = await Tournament.findOne({ name: /ipl/i }).sort({ startDate: -1, createdAt: -1 }).lean();
+    if (activeIplTourney?._id) {
+      resolvedTournamentId = new Types.ObjectId(String(activeIplTourney._id));
+    }
+  }
+
+  if (resolvedTournamentId) {
+    const overrideRows = await PointsTable.find({
+      tournamentId: resolvedTournamentId,
+      isManualOverride: true,
+    })
+      .populate('teamId')
+      .lean();
+
+    if (overrideRows.length > 0) {
+      const overrideByTeamId = new Map<string, any>();
+      const overrideByTeamCode = new Map<string, any>();
+      for (const row of overrideRows as any[]) {
+        const tDoc = row.teamId;
+        const tidStr = tDoc?._id?.toString() || row.teamId?.toString();
+        if (tidStr) overrideByTeamId.set(tidStr, row);
+        if (tDoc?.teamId) overrideByTeamCode.set(String(tDoc.teamId).toUpperCase(), row);
+      }
+
+      pointsTable = pointsTable
+        .map((existingRow) => {
+          const idKey = existingRow.team._id.toString();
+          const codeKey = String(existingRow.team.teamId || '').toUpperCase();
+          const ov = overrideByTeamId.get(idKey) || (codeKey ? overrideByTeamCode.get(codeKey) : undefined);
+          if (!ov) return existingRow;
+          return {
+            ...existingRow,
+            played: Number(ov.played) || 0,
+            won: Number(ov.won) || 0,
+            lost: Number(ov.lost) || 0,
+            tied: Number(ov.tied) || 0,
+            nrr: Number(ov.nrr) || 0,
+            points: Number(ov.points) || 0,
+          };
+        })
+        .sort((a, b) => {
+          if (b.points !== a.points) return b.points - a.points;
+          if (b.nrr !== a.nrr) return b.nrr - a.nrr;
+          if (b.won !== a.won) return b.won - a.won;
+          if (a.team.teamId === 'IPL_CSK' && b.team.teamId !== 'IPL_CSK') return -1;
+          if (b.team.teamId === 'IPL_CSK' && a.team.teamId !== 'IPL_CSK') return 1;
+          return (a.team.name || '').localeCompare(b.team.name || '');
+        });
+    }
+  }
 
   const standingsById = new Map(pointsTable.map((row) => [row.team._id.toString(), row]));
   const enrichedTeams = iplTeams.map((t) => {

@@ -8,6 +8,7 @@ import { Team } from '../../models/Team';
 import { Player } from '../../models/Player';
 import { CareerStats } from '../../models/CareerStats';
 import { PlayerMatchStats } from '../../models/PlayerMatchStats';
+import { PointsTable } from '../../models/PointsTable';
 import { Venue } from '../../models/Venue';
 import { cacheManager } from '../../utils/cacheManager';
 import {
@@ -186,6 +187,29 @@ export class PredictionService {
       };
     }
 
+    const ptFactor =
+      matchFeatures.contextSummary.teamAStanding || matchFeatures.contextSummary.teamBStanding
+        ? [
+            {
+              factorKey: 'points_table_standing',
+              factorLabel: 'Tournament Points Table Form',
+              rawDiff: Number(
+                (
+                  (matchFeatures.contextSummary.teamAStanding?.points || 0) -
+                  (matchFeatures.contextSummary.teamBStanding?.points || 0)
+                ).toFixed(1)
+              ),
+              impactScore: Number((matchFeatures.vector.winRateDiff * 0.5).toFixed(3)),
+              favors:
+                matchFeatures.vector.winRateDiff > 0.03
+                  ? 'Team A'
+                  : matchFeatures.vector.winRateDiff < -0.03
+                    ? 'Team B'
+                    : 'Neutral',
+            },
+          ]
+        : [];
+
     return {
       isPrediction: true,
       sufficientData: Boolean(mlOutput.sufficientData),
@@ -196,6 +220,7 @@ export class PredictionService {
         winProbability: mlOutput.teamAWinProbability,
         recentWinRate: matchFeatures.contextSummary.teamAForm.winRate,
         avgScore: matchFeatures.contextSummary.teamAForm.avgRunsFor,
+        tournamentStanding: matchFeatures.contextSummary.teamAStanding || null,
       },
       teamB: {
         _id: teamB._id.toString(),
@@ -203,11 +228,12 @@ export class PredictionService {
         winProbability: mlOutput.teamBWinProbability,
         recentWinRate: matchFeatures.contextSummary.teamBForm.winRate,
         avgScore: matchFeatures.contextSummary.teamBForm.avgRunsFor,
+        tournamentStanding: matchFeatures.contextSummary.teamBStanding || null,
       },
       venue: venue ? { _id: venue._id.toString(), name: venue.name } : null,
       expectedScoreRange: mlOutput.expectedScoreRange,
       confidence: mlOutput.confidence,
-      importantFactors: mlOutput.importantFactors || [],
+      importantFactors: [...(mlOutput.importantFactors || []), ...ptFactor],
       observedHeadToHead: matchFeatures.contextSummary.h2h,
       keyPlayers,
       modelEvaluation: mlOutput.modelEvaluation || metadata,
@@ -323,7 +349,20 @@ export class PredictionService {
   private async computePairwiseFeatures(req: MatchPredictRequest, teamA: any, teamB: any, allMatches: any[]) {
     const tAId = teamA._id.toString();
     const tBId = teamB._id.toString();
-    const teamStrengths = await this.computeTeamSquadStrengthMap();
+    const [teamStrengths, pointsRows] = await Promise.all([
+      this.computeTeamSquadStrengthMap(),
+      PointsTable.find({ teamId: { $in: [teamA._id, teamB._id] } })
+        .sort({ isManualOverride: -1, played: -1, updatedAt: -1 })
+        .lean(),
+    ]);
+
+    const standingByTeam = new Map<string, any>();
+    for (const row of pointsRows as any[]) {
+      const k = row.teamId?.toString();
+      if (k && !standingByTeam.has(k)) {
+        standingByTeam.set(k, row);
+      }
+    }
 
     const extractTeamForm = (tid: string) => {
       const tMatches = allMatches.filter(
@@ -342,12 +381,55 @@ export class PredictionService {
         runsAgainst += isA ? Number(m.teamBScore?.runs) || 0 : Number(m.teamAScore?.runs) || 0;
       }
 
+      const scorecardPlayed = recent.length;
+      const scorecardWinRate = scorecardPlayed > 0 ? safeDiv(wins, scorecardPlayed, 3) : 0.5;
+      const scorecardAvgFor = scorecardPlayed > 0 ? safeDiv(runsFor, scorecardPlayed, 1) : 160;
+      const scorecardAvgAgainst = scorecardPlayed > 0 ? safeDiv(runsAgainst, scorecardPlayed, 1) : 160;
+
+      const pt = standingByTeam.get(tid);
+      const ptPlayed = Number(pt?.played) || 0;
+      if (pt && ptPlayed > scorecardPlayed) {
+        const ptWinRate = safeDiv((Number(pt.won) || 0) + 0.5 * (Number(pt.tied) || 0), ptPlayed, 3);
+        const matchOvers = Number(req.overs) || (req.format === 'ODI' ? 50 : 20);
+        const leaguePar = matchOvers * 8.2;
+        const nrrRunMargin = (Number(pt.nrr) || 0) * (matchOvers / 2);
+        const ptEstFor = Math.max(80, leaguePar + nrrRunMargin);
+        const ptEstAgainst = Math.max(80, leaguePar - nrrRunMargin);
+        const scorecardWeight = scorecardPlayed > 0 ? Math.min(0.45, scorecardPlayed / ptPlayed) : 0;
+
+        return {
+          played: ptPlayed,
+          wins: Number(pt.won) || 0,
+          winRate: ptWinRate,
+          avgRunsFor: safeDiv(scorecardAvgFor * scorecardWeight + ptEstFor * (1 - scorecardWeight), 1, 1),
+          avgRunsAgainst: safeDiv(scorecardAvgAgainst * scorecardWeight + ptEstAgainst * (1 - scorecardWeight), 1, 1),
+          standing: {
+            played: ptPlayed,
+            won: Number(pt.won) || 0,
+            lost: Number(pt.lost) || 0,
+            tied: Number(pt.tied) || 0,
+            points: Number(pt.points) || 0,
+            nrr: Number(pt.nrr) || 0,
+          },
+        };
+      }
+
       return {
-        played: recent.length,
+        played: scorecardPlayed,
         wins,
-        winRate: recent.length > 0 ? safeDiv(wins, recent.length, 3) : 0.5,
-        avgRunsFor: recent.length > 0 ? safeDiv(runsFor, recent.length, 1) : 160,
-        avgRunsAgainst: recent.length > 0 ? safeDiv(runsAgainst, recent.length, 1) : 160,
+        winRate: scorecardWinRate,
+        avgRunsFor: scorecardAvgFor,
+        avgRunsAgainst: scorecardAvgAgainst,
+        standing: pt
+          ? {
+              played: ptPlayed,
+              won: Number(pt.won) || 0,
+              lost: Number(pt.lost) || 0,
+              tied: Number(pt.tied) || 0,
+              points: Number(pt.points) || 0,
+              nrr: Number(pt.nrr) || 0,
+            }
+          : null,
       };
     };
 
@@ -408,6 +490,8 @@ export class PredictionService {
       contextSummary: {
         teamAForm: formA,
         teamBForm: formB,
+        teamAStanding: formA.standing,
+        teamBStanding: formB.standing,
         h2h: {
           played: h2hMatches.length,
           teamAWins: h2hAWins,

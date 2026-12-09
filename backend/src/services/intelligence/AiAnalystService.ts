@@ -6,6 +6,7 @@ import { PlayerMatchStats } from '../../models/PlayerMatchStats';
 import { Match } from '../../models/Match';
 import { Team } from '../../models/Team';
 import { Tournament } from '../../models/Tournament';
+import { PointsTable } from '../../models/PointsTable';
 import { RatingService } from '../RatingService';
 import {
   buildOwnerFilter,
@@ -307,6 +308,14 @@ ${JSON.stringify(dbContext)}`;
       .lean();
 
     const tournaments = await Tournament.find(ownerFilter).sort({ startDate: -1 }).limit(5).lean();
+    const tournamentIds = tournaments.map((t: any) => t._id);
+    const standingsDocs = await PointsTable.find(
+      tournamentIds.length > 0 ? { tournamentId: { $in: tournamentIds } } : {}
+    )
+      .populate('teamId', 'name shortName teamId')
+      .populate('tournamentId', 'name')
+      .sort({ points: -1, nrr: -1 })
+      .lean();
     const teams = await Team.find(ownerFilter).select('name shortName stats').limit(15).lean();
 
     const knownLimitations: string[] = [];
@@ -336,10 +345,23 @@ ${JSON.stringify(dbContext)}`;
         result: m.result || '',
       })),
       tournaments: tournaments.map((t: any) => ({ name: t.name, startDate: t.startDate, endDate: t.endDate })),
+      tournamentPointsTables: (standingsDocs as any[]).map((row, idx) => ({
+        rank: idx + 1,
+        tournament: row.tournamentId?.name || 'Tournament',
+        team: row.teamId?.name || 'Team',
+        shortName: row.teamId?.shortName || '',
+        played: row.played,
+        won: row.won,
+        lost: row.lost,
+        tied: row.tied,
+        points: row.points,
+        nrr: row.nrr,
+        isOfficialSnapshot: Boolean(row.isManualOverride),
+      })),
       teams: teams.map((t: any) => ({ name: t.name, shortName: t.shortName, stats: t.stats })),
       meta: {
         verifiedRecordsCount:
-          playerSummaries.length + topRunScorers.length + recentMatches.length + tournaments.length,
+          playerSummaries.length + topRunScorers.length + recentMatches.length + tournaments.length + standingsDocs.length,
         knownLimitations,
       },
     };
@@ -385,6 +407,53 @@ ${JSON.stringify(dbContext)}`;
           `Compare ${p1.name} and ${p2.name} in T20 matches`,
           'Who has the highest strike rate overall?',
           'Summarize recent matches',
+        ],
+      };
+    }
+
+    const useStandings =
+      (qLower.includes('point') ||
+        qLower.includes('table') ||
+        qLower.includes('standing') ||
+        qLower.includes('nrr') ||
+        qLower.includes('qualify') ||
+        qLower.includes('top 4') ||
+        qLower.includes('playoff')) &&
+      Array.isArray(ctx.tournamentPointsTables) &&
+      ctx.tournamentPointsTables.length > 0;
+
+    if (useStandings) {
+      const rows = ctx.tournamentPointsTables.slice(0, 10);
+      const lines = rows.map(
+        (r: any, idx: number) =>
+          `${idx + 1}. ${r.shortName || r.team}: ${r.played}M | ${r.won}W-${r.lost}L-${r.tied}T | ${r.points} pts | NRR ${Number(r.nrr) >= 0 ? '+' : ''}${Number(r.nrr).toFixed(3)}`
+      );
+      return {
+        answer: `Verified ${rows[0]?.tournament || 'Tournament'} Points Table from MongoDB:\n${lines.join('\n')}\n\nNote: ${note}`,
+        engine: 'database-deterministic',
+        verifiedFactsCount: ctx.meta.verifiedRecordsCount,
+        dataLimitations: ctx.meta.knownLimitations,
+        comparisonTable: {
+          title: `${rows[0]?.tournament || 'Tournament'} Standings`,
+          headers: ['Team', 'M / W-L', 'Pts (NRR)'],
+          rows: rows.map((r: any) => [
+            r.shortName || r.team,
+            `${r.played} (${r.won}-${r.lost})`,
+            `${r.points} (${Number(r.nrr) >= 0 ? '+' : ''}${Number(r.nrr).toFixed(3)})`,
+          ]),
+        },
+        chartData: {
+          title: 'Tournament Points',
+          unit: 'pts',
+          items: rows.slice(0, 6).map((r: any) => ({
+            label: r.shortName || r.team,
+            value: Number(r.points) || 0,
+          })),
+        },
+        followUpSuggestions: [
+          'Compare top two teams in the points table',
+          'Which teams qualified for top 4 playoffs?',
+          'Who leads the tournament run scorers?',
         ],
       };
     }
