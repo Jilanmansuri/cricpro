@@ -348,8 +348,15 @@ export class MatchService {
         overs,
         result,
         mvp: rawMvp,
-        ocrConfidence
+        ocrConfidence,
+        stage: rawStageInput
       } = matchInfo;
+
+      const ALLOWED_STAGES = ['league', 'qualifier1', 'eliminator', 'qualifier2', 'final'] as const;
+      const normalizedStageInput = String(rawStageInput || payload.stage || '').toLowerCase().trim();
+      const validatedStage = (ALLOWED_STAGES as readonly string[]).includes(normalizedStageInput)
+        ? (normalizedStageInput as typeof ALLOWED_STAGES[number])
+        : undefined;
 
       // 1. Resolve Venue
       const targetVenueName = (venueName || rawVenue || '').trim();
@@ -565,6 +572,7 @@ export class MatchService {
           if (ocrConfidence) match.ocrConfidence = Number(ocrConfidence);
           if (payload.format) match.format = payload.format;
           if (validTournamentId) match.tournamentId = validTournamentId;
+          if (validatedStage) match.stage = validatedStage;
           if (userId && !match.createdBy) match.createdBy = userId;
           if (matchInfo.toss && (matchInfo.toss.winner || matchInfo.toss.decision)) {
             match.toss = matchInfo.toss;
@@ -627,6 +635,7 @@ export class MatchService {
           date: date ? new Date(date) : new Date(),
           overs: Number(overs) || 20,
           format: payload.format || (Number(overs) <= 20 ? 'T20' : Number(overs) <= 50 ? 'ODI' : 'Test'),
+          stage: validatedStage || 'league',
           teamA: teamA._id,
           teamB: teamB._id,
           teamAScore: finalTeamAScore,

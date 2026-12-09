@@ -220,6 +220,28 @@ export interface UploadBowlerRow {
   fiveWickets?: string;
 }
 
+export type MatchStage = 'league' | 'qualifier1' | 'eliminator' | 'qualifier2' | 'final';
+
+export interface MatchStageOption {
+  value: MatchStage;
+  label: string;
+  shortLabel: string;
+  isPlayoff: boolean;
+}
+
+export const MATCH_STAGE_OPTIONS: MatchStageOption[] = [
+  { value: 'league', label: 'League', shortLabel: 'LEAGUE', isPlayoff: false },
+  { value: 'qualifier1', label: 'Qualifier 1', shortLabel: 'Q1', isPlayoff: true },
+  { value: 'eliminator', label: 'Eliminator', shortLabel: 'ELIM', isPlayoff: true },
+  { value: 'qualifier2', label: 'Qualifier 2', shortLabel: 'Q2', isPlayoff: true },
+  { value: 'final', label: 'Final', shortLabel: 'FINAL', isPlayoff: true },
+];
+
+export function getMatchStageMeta(stage?: string | null): MatchStageOption {
+  const normalized = String(stage || 'league').toLowerCase().trim();
+  return MATCH_STAGE_OPTIONS.find((opt) => opt.value === normalized) || MATCH_STAGE_OPTIONS[0];
+}
+
 export interface MatchInfoForm {
   date: string;
   teamName: string;
@@ -230,6 +252,7 @@ export interface MatchInfoForm {
   overs: string;
   result: string;
   mvp: string;
+  stage?: MatchStage;
 }
 
 export interface TeamCandidate {

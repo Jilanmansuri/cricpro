@@ -18,7 +18,7 @@ import TeamLogo from '../components/TeamLogo';
 import { ErrorStateView, ListSkeletonGroup } from '../components/StateViews';
 import { MatchMomentumView } from '../components/intelligence/MatchMomentumView';
 import { getMatchMomentum } from '../services/intelligenceService';
-import { MatchMomentumData } from '../types/cricket';
+import { MATCH_STAGE_OPTIONS, MatchMomentumData, MatchStage, getMatchStageMeta } from '../types/cricket';
 import { exportBase64Document } from '../utils/fileExport';
 import { clientCache } from '../services/cache';
 import api from '../services/api';
@@ -46,6 +46,8 @@ export default function MatchDetailsScreen() {
   const [tournamentsList, setTournamentsList] = useState<any[]>([]);
   const [tourneyModalVisible, setTourneyModalVisible] = useState(false);
   const [isUpdatingTourney, setIsUpdatingTourney] = useState(false);
+  const [stageModalVisible, setStageModalVisible] = useState(false);
+  const [isUpdatingStage, setIsUpdatingStage] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const loadMatchDetails = useCallback(async () => {
@@ -87,6 +89,23 @@ export default function MatchDetailsScreen() {
       setMomentumLoading(false);
     }
   }, [matchId]);
+
+  const handleUpdateStage = async (stage: MatchStage) => {
+    if (!matchId || isUpdatingStage) return;
+    setIsUpdatingStage(true);
+    try {
+      const res = await api.patch(`/matches/${matchId}/stage`, { stage });
+      if (res.data?.success && res.data?.data) {
+        setMatchData(res.data.data);
+        clientCache.invalidateStatsCaches();
+        setStageModalVisible(false);
+      }
+    } catch (err: any) {
+      Alert.alert('Update Failed', err.response?.data?.message || 'Failed to update match stage.');
+    } finally {
+      setIsUpdatingStage(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -329,8 +348,21 @@ export default function MatchDetailsScreen() {
         <Text style={[styles.navHeaderTitle, { color: colors.text }]} numberOfLines={1}>
           Match Details
         </Text>
-        <View style={[styles.formatBadge, { backgroundColor: colors.primary + '18', borderColor: colors.primary + '35' }]}>
-          <Text style={[styles.formatBadgeText, { color: colors.primary }]}>{formatStr}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {matchData.stage && matchData.stage !== 'league' && (() => {
+            const stageMeta = getMatchStageMeta(matchData.stage);
+            const badgeColor = stageMeta.value === 'final' ? '#F59E0B' : '#8B5CF6';
+            return (
+              <View style={[styles.formatBadge, { backgroundColor: badgeColor + '20', borderColor: badgeColor + '45' }]}>
+                <Text style={[styles.formatBadgeText, { color: badgeColor }]}>
+                  {stageMeta.value === 'final' ? `🏆 ${stageMeta.shortLabel}` : stageMeta.shortLabel}
+                </Text>
+              </View>
+            );
+          })()}
+          <View style={[styles.formatBadge, { backgroundColor: colors.primary + '18', borderColor: colors.primary + '35' }]}>
+            <Text style={[styles.formatBadgeText, { color: colors.primary }]}>{formatStr}</Text>
+          </View>
         </View>
       </View>
 
@@ -434,6 +466,26 @@ export default function MatchDetailsScreen() {
                   <Text style={[styles.infoVal, { color: matchData.tournamentId ? colors.primary : colors.textMuted, maxWidth: undefined }]} numberOfLines={1}>
                     {matchData.tournamentId?.name ? `🏆 ${matchData.tournamentId.name}` : 'Standalone (Link →)'}
                   </Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={[styles.infoRow, { borderBottomColor: colors.border }]}>
+                <Text style={{ color: colors.textMuted, fontSize: 13 }}>Match Stage</Text>
+                <TouchableOpacity onPress={() => setStageModalVisible(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {(() => {
+                    const stageMeta = getMatchStageMeta(matchData.stage);
+                    const stageColor =
+                      stageMeta.value === 'final' ? '#F59E0B' : stageMeta.isPlayoff ? '#8B5CF6' : colors.textMuted;
+                    return (
+                      <Text style={[styles.infoVal, { color: stageColor, maxWidth: undefined }]} numberOfLines={1}>
+                        {stageMeta.value === 'final'
+                          ? `🏆 ${stageMeta.label}`
+                          : stageMeta.isPlayoff
+                          ? `🎯 ${stageMeta.label}`
+                          : `${stageMeta.label} (Tag →)`}
+                      </Text>
+                    );
+                  })()}
                 </TouchableOpacity>
               </View>
 
@@ -773,6 +825,59 @@ export default function MatchDetailsScreen() {
                   );
                 })}
               </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Match Stage Picker Modal */}
+      <Modal
+        visible={stageModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setStageModalVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900' }}>Select Match Stage</Text>
+              <TouchableOpacity onPress={() => setStageModalVisible(false)}>
+                <Text style={{ color: colors.textMuted, fontSize: 18, fontWeight: '800' }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            {isUpdatingStage ? (
+              <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 20 }} />
+            ) : (
+              <View style={{ gap: 8 }}>
+                {MATCH_STAGE_OPTIONS.map((opt) => {
+                  const isCurrent = (matchData?.stage || 'league') === opt.value;
+                  const accent = opt.value === 'final' ? '#F59E0B' : opt.isPlayoff ? '#8B5CF6' : colors.primary;
+                  return (
+                    <TouchableOpacity
+                      key={opt.value}
+                      onPress={() => handleUpdateStage(opt.value)}
+                      style={{
+                        paddingVertical: 12,
+                        paddingHorizontal: 14,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: isCurrent ? accent : colors.border,
+                        backgroundColor: isCurrent ? accent + '18' : 'transparent',
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text style={{ color: isCurrent ? accent : colors.text, fontWeight: '800' }}>
+                        {opt.value === 'final' ? `🏆 ${opt.label}` : opt.isPlayoff ? `🎯 ${opt.label}` : opt.label}
+                      </Text>
+                      {isCurrent && (
+                        <Text style={{ color: accent, fontSize: 12, fontWeight: '800' }}>Active</Text>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             )}
           </View>
         </View>

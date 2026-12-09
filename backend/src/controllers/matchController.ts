@@ -3,6 +3,7 @@ import { MatchRepository } from '../repositories/MatchRepository';
 import { PlayerMatchStatsRepository } from '../repositories/PlayerMatchStatsRepository';
 import { MatchService } from '../services/MatchService';
 import { Player } from '../models/Player';
+import { cacheManager } from '../utils/cacheManager';
 
 const matchRepository = new MatchRepository();
 const playerMatchStatsRepository = new PlayerMatchStatsRepository();
@@ -707,6 +708,7 @@ export const updateMatchStage = async (req: Request, res: Response): Promise<voi
 
     match.stage = stage as any;
     await match.save();
+    cacheManager.invalidateAllStats();
     const updated = await matchRepository.findById(req.params.id, ['teamA', 'teamB', 'venueId', 'mvp', 'tournamentId']);
     res.json({
       success: true,

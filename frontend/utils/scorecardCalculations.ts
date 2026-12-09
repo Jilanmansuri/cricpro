@@ -249,8 +249,10 @@ export const buildMatchSavePayload = ({
 
   return {
     tournamentId: matchInfo.tournamentId || undefined,
+    stage: matchInfo.stage || 'league',
     matchInfo: {
       ...matchInfo,
+      stage: matchInfo.stage || 'league',
       teamName: mappedTeam1Name,
       opponentTeam: mappedTeam2Name,
       tournamentId: matchInfo.tournamentId || undefined,

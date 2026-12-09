@@ -48,6 +48,7 @@ import {
   fetchNameMappings,
 } from '../../../services/nameMappingService';
 import {
+  MATCH_STAGE_OPTIONS,
   MatchInfoForm,
   MissingFieldItem,
   PlayerSummary,
@@ -132,6 +133,7 @@ export default function ManualMatchEntry() {
     overs: '20',
     result: '',
     mvp: '',
+    stage: 'league',
   }));
 
   const [batting, setBatting] = useState<UploadBatterRow[]>(() => createInitialBatting());
@@ -741,6 +743,7 @@ export default function ManualMatchEntry() {
       overs: '20',
       result: '',
       mvp: '',
+      stage: 'league',
     });
     setTeamAId(cskTeamMaster.id);
     setTeamBId(null);
@@ -1331,6 +1334,35 @@ export default function ManualMatchEntry() {
                     >
                       <Text style={{ color: selected ? '#fff' : colors.text, fontSize: 12, fontWeight: '700' }}>
                         🏆 {t.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={[styles.label, { color: colors.textMuted }]}>🏁 Match Stage</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 2 }}>
+                {MATCH_STAGE_OPTIONS.map((stageOpt) => {
+                  const activeStage = matchInfo.stage || 'league';
+                  const selected = activeStage === stageOpt.value;
+                  const accentColor = stageOpt.value === 'final' ? '#F59E0B' : stageOpt.isPlayoff ? '#8B5CF6' : colors.primary;
+                  return (
+                    <TouchableOpacity
+                      key={stageOpt.value}
+                      onPress={() => setMatchInfo({ ...matchInfo, stage: stageOpt.value })}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 18,
+                        borderWidth: 1,
+                        borderColor: selected ? accentColor : colors.border,
+                        backgroundColor: selected ? accentColor : colors.surface,
+                      }}
+                    >
+                      <Text style={{ color: selected ? '#fff' : colors.text, fontSize: 12, fontWeight: '700' }}>
+                        {stageOpt.value === 'final' ? `🏆 ${stageOpt.label}` : stageOpt.label}
                       </Text>
                     </TouchableOpacity>
                   );

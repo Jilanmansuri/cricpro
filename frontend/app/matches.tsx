@@ -21,6 +21,7 @@ import TeamLogo from '../components/TeamLogo';
 import { BackIcon, SearchIcon } from '../components/Icons';
 import { ErrorStateView, EmptyStateView, ListSkeletonGroup } from '../components/StateViews';
 import { exportBase64Document } from '../utils/fileExport';
+import { getMatchStageMeta } from '../types/cricket';
 import api from '../services/api';
 import { bulkExportMatches } from '../services/matchService';
 import Svg, { Path } from 'react-native-svg';
@@ -313,6 +314,23 @@ export default function MatchesScreen() {
               <Text style={[styles.matchDateText, { color: colors.textMuted }]}>{matchDateStr}</Text>
             </View>
 
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {item.stage && item.stage !== 'league' && (() => {
+              const stageMeta = getMatchStageMeta(item.stage);
+              const badgeColor = stageMeta.value === 'final' ? '#F59E0B' : '#8B5CF6';
+              return (
+                <View
+                  style={[
+                    styles.formatBadge,
+                    { backgroundColor: badgeColor + '20', borderColor: badgeColor + '45' },
+                  ]}
+                >
+                  <Text style={[styles.formatBadgeText, { color: badgeColor }]}>
+                    {stageMeta.value === 'final' ? `🏆 ${stageMeta.shortLabel}` : stageMeta.shortLabel}
+                  </Text>
+                </View>
+              );
+            })()}
             <View
               style={[
                 styles.formatBadge,
@@ -321,6 +339,7 @@ export default function MatchesScreen() {
             >
               <Text style={[styles.formatBadgeText, { color: colors.primary }]}>{fmt}</Text>
             </View>
+          </View>
           </View>
 
           {/* Teams and Scores */}
