@@ -714,6 +714,22 @@ export default function ManualMatchEntry() {
     [mappingLookup]
   );
 
+  const handleSwapTeamInnings = useCallback(() => {
+    const prevBatA = batting;
+    const prevBatB = teamBBatting;
+    const prevBowlB = bowling;
+    const prevBowlA = teamABowling;
+    const prevExtrasA = extrasAStr;
+    const prevExtrasB = extrasBStr;
+
+    setBatting(prevBatB.length > 0 ? prevBatB : createInitialBatting());
+    setTeamBBatting(prevBatA);
+    setBowling(prevBowlA.length > 0 ? prevBowlA : createInitialBowling());
+    setTeamABowling(prevBowlB);
+    setExtrasAStr(prevExtrasB);
+    setExtrasBStr(prevExtrasA);
+  }, [batting, bowling, createInitialBatting, createInitialBowling, extrasAStr, extrasBStr, teamABowling, teamBBatting]);
+
   const resetFormState = useCallback(() => {
     setMatchInfo({
       date: new Date().toISOString().split('T')[0],
@@ -1354,6 +1370,23 @@ export default function ManualMatchEntry() {
         {/* Tab 2: Batting Tab */}
         {activeTab === 2 && (
           <View style={styles.tabContent}>
+            <TouchableOpacity
+              onPress={handleSwapTeamInnings}
+              style={{
+                marginBottom: 10,
+                paddingVertical: 8,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: colors.primary + '55',
+                backgroundColor: colors.primary + '14',
+                alignItems: 'center',
+              }}
+            >
+              <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>
+                ⇄ Swap Innings Players ({matchInfo.teamName || 'Team 1'} ↔ {matchInfo.opponentTeam || 'Team 2'})
+              </Text>
+            </TouchableOpacity>
             <View style={[styles.inningsSwitchContainer, { backgroundColor: colors.surfaceLighter || '#262626', borderColor: colors.border }]}>
               <TouchableOpacity
                 style={[
@@ -1510,6 +1543,23 @@ export default function ManualMatchEntry() {
         {/* Tab 3: Bowling Tab */}
         {activeTab === 3 && (
           <View style={styles.tabContent}>
+            <TouchableOpacity
+              onPress={handleSwapTeamInnings}
+              style={{
+                marginBottom: 10,
+                paddingVertical: 8,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: colors.primary + '55',
+                backgroundColor: colors.primary + '14',
+                alignItems: 'center',
+              }}
+            >
+              <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>
+                ⇄ Swap Team Bowling Lists ({matchInfo.teamName || 'Team 1'} ↔ {matchInfo.opponentTeam || 'Team 2'})
+              </Text>
+            </TouchableOpacity>
             <View style={[styles.inningsSwitchContainer, { backgroundColor: colors.surfaceLighter || '#262626', borderColor: colors.border }]}>
               <TouchableOpacity
                 style={[

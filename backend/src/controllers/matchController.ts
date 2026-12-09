@@ -182,7 +182,7 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     }
 
     // Run Auto Player & Team Name Mapping (e.g. WCC2 fake names -> Original CSK & Real Teams)
-    const { NameMappingService, CSK_CANONICAL_NAME, CSK_PLAYER_NAMES_SET } = await import('../services/NameMappingService');
+    const { NameMappingService, CSK_CANONICAL_NAME, CSK_PLAYER_NAMES_SET, getCskPlayerProfile } = await import('../services/NameMappingService');
     const nameMappingService = new NameMappingService();
     const userId = (req as any).user?._id;
     const mappingResult = await nameMappingService.applyMappingsToPayload(extractedScorecard, userId);
@@ -221,16 +221,18 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     const isCskNameOrTeam = (res: any, rawName?: string): boolean => {
       if (res?.team?.teamId === 'IPL_CSK') return true;
       const n = (res?.team?.officialName || res?.team?.displayName || res?.team?.name || rawName || '').toLowerCase();
-      return n.includes('chennai') || n === 'csk' || n === 'che';
+      return n.includes('chennai') || n === 'csk' || n === 'che' || n.includes('super kings');
+    };
+
+    const isCskPlayerName = (name?: string): boolean => {
+      if (!name) return false;
+      if (getCskPlayerProfile(name)) return true;
+      return CSK_PLAYER_NAMES_SET.has(name.trim().toLowerCase());
     };
 
     const countCskPlayers = (inn: any): number => {
-      const battersCount = (inn.batters || []).filter(
-        (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
-      ).length;
-      const bowlersCount = (inn.bowlers || []).filter(
-        (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
-      ).length;
+      const battersCount = (inn.batters || []).filter((b: any) => isCskPlayerName(b.name)).length;
+      const bowlersCount = (inn.bowlers || []).filter((b: any) => isCskPlayerName(b.name)).length;
       return battersCount + bowlersCount;
     };
 
@@ -242,18 +244,21 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       b.name && dbPlayerNames.has(b.name.trim().toLowerCase())
     ).length;
 
-    const inn1CskScore = (rawInn1.batters || []).filter(
-      (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
-    ).length;
-    const inn2CskScore = (rawInn2.batters || []).filter(
-      (b: any) => b.name && CSK_PLAYER_NAMES_SET.has(b.name.trim().toLowerCase())
-    ).length;
+    const inn1CskBatters = (rawInn1.batters || []).filter((b: any) => isCskPlayerName(b.name)).length;
+    const inn2CskBatters = (rawInn2.batters || []).filter((b: any) => isCskPlayerName(b.name)).length;
+    const inn1CskBowlers = (rawInn1.bowlers || []).filter((b: any) => isCskPlayerName(b.name)).length;
+    const inn2CskBowlers = (rawInn2.bowlers || []).filter((b: any) => isCskPlayerName(b.name)).length;
+
+    // CSK's batting innings has CSK batters AND/OR opponent innings (rawInn2) has CSK bowlers
+    const inn1CskEvidence = inn1CskBatters + inn2CskBowlers;
+    const inn2CskEvidence = inn2CskBatters + inn1CskBowlers;
 
     const teamAIsCsk = isCskNameOrTeam(teamAResolution, extractedScorecard.match.teamA);
     const teamBIsCsk = isCskNameOrTeam(teamBResolution, extractedScorecard.match.teamB);
 
     const teamANameLower = (extractedScorecard.match.teamA || '').trim().toLowerCase();
-    const teamBNameLower = (extractedScorecard.match.teamB || '').trim().toLowerCase();
+    const inn1BatCskName = isCskNameOrTeam(undefined, rawInn1.battingTeam);
+    const inn2BatCskName = isCskNameOrTeam(undefined, rawInn2.battingTeam);
     const inn1BatTeamLower = (rawInn1.battingTeam || '').trim().toLowerCase();
     const inn2BatTeamLower = (rawInn2.battingTeam || '').trim().toLowerCase();
 
@@ -261,40 +266,33 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     let teamBInnings = rawInn2;
     let shouldSwapTeams = false;
 
-    // Priority 1: Enforce My Team = Chennai Super Kings
+    // Priority 1: Keep Team A = CSK metadata slot
     if (teamBIsCsk && !teamAIsCsk) {
       shouldSwapTeams = true;
-    } else if (!teamAIsCsk && inn2CskScore > inn1CskScore) {
-      shouldSwapTeams = true;
-    } else if (teamAIsCsk && !teamBIsCsk) {
-      // Ensure rawInn1/rawInn2 align with Team A = CSK batting
-      if (inn2CskScore > inn1CskScore || (inn2BatTeamLower.includes('chennai') && !inn1BatTeamLower.includes('chennai'))) {
-        teamAInnings = rawInn2;
-        teamBInnings = rawInn1;
-      }
-    } else if (inn2BatterUserMatches > inn1BatterUserMatches) {
-      teamAInnings = rawInn2;
-      teamBInnings = rawInn1;
-      shouldSwapTeams = true;
-    } else if (inn1BatterUserMatches > 0 && inn2BatterUserMatches === 0) {
-      teamAInnings = rawInn1;
-      teamBInnings = rawInn2;
-    } else if (inn2BatTeamLower && inn2BatTeamLower === teamANameLower && inn1BatTeamLower !== teamANameLower) {
-      teamAInnings = rawInn2;
-      teamBInnings = rawInn1;
-      shouldSwapTeams = true;
-    } else if (inn1BatTeamLower && inn1BatTeamLower === teamBNameLower && inn2BatTeamLower !== teamBNameLower) {
-      teamAInnings = rawInn2;
-      teamBInnings = rawInn1;
+    } else if (!teamAIsCsk && inn2CskEvidence > inn1CskEvidence) {
       shouldSwapTeams = true;
     }
 
-    if (shouldSwapTeams && teamAInnings === rawInn1 && teamBInnings === rawInn2) {
-      // If we swapped team slots because Team B was CSK, align CSK batting innings too when identifiable
-      if (inn2CskScore > inn1CskScore || inn2BatTeamLower.includes('chennai') || !inn1BatTeamLower.includes('chennai')) {
-        teamAInnings = rawInn2;
-        teamBInnings = rawInn1;
-      }
+    // Priority 2: Independently align innings (teamAInnings MUST be CSK batting innings)
+    if (inn2CskEvidence > inn1CskEvidence) {
+      teamAInnings = rawInn2;
+      teamBInnings = rawInn1;
+    } else if (inn1CskEvidence > inn2CskEvidence) {
+      teamAInnings = rawInn1;
+      teamBInnings = rawInn2;
+    } else if (inn2BatCskName && !inn1BatCskName) {
+      teamAInnings = rawInn2;
+      teamBInnings = rawInn1;
+    } else if (inn1BatCskName && !inn2BatCskName) {
+      teamAInnings = rawInn1;
+      teamBInnings = rawInn2;
+    } else if (!teamAIsCsk && !teamBIsCsk && inn2BatterUserMatches > inn1BatterUserMatches) {
+      teamAInnings = rawInn2;
+      teamBInnings = rawInn1;
+      shouldSwapTeams = true;
+    } else if (!teamAIsCsk && !teamBIsCsk && inn2BatTeamLower && inn2BatTeamLower === teamANameLower && inn1BatTeamLower !== teamANameLower) {
+      teamAInnings = rawInn2;
+      teamBInnings = rawInn1;
     }
 
     // CRITICAL FIX: If innings were swapped, we MUST also swap team resolutions and names

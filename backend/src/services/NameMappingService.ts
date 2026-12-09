@@ -136,9 +136,20 @@ export const DEFAULT_TEAM_NAME_MAPPINGS: Array<{
 ];
 
 export const CSK_CANONICAL_NAME = 'Chennai Super Kings';
-export const CSK_PLAYER_NAMES_SET = new Set(
-  DEFAULT_PLAYER_NAME_MAPPINGS.map((m) => m.targetName.toLowerCase())
-);
+export const CSK_PLAYER_NAMES_SET = new Set<string>([
+  ...DEFAULT_PLAYER_NAME_MAPPINGS.map((m) => m.targetName.toLowerCase()),
+  'sanju samson', 's samson', 'm darshan',
+  'ruturaj gaikwad', 'r gaikwad', 'r gautam',
+  'ayush mhatre', 'a mhatre', 's khizarb',
+  'dewald brevis', 'd brevis', 'd bandile',
+  'shivam dube', 's dube', 'a madhav',
+  'jamie overton', 'j overton', 'j havon',
+  'urvil patel', 'u patel', 'r javed',
+  'anshul kamboj', 'a kamboj', 's carlisle',
+  'noor ahmad', 'n ahmad', 'k aariz',
+  'khaleel ahmed', 'k ahmed', 'a hervin',
+  'akeal hosein', 'a hosein', 'k tariqb',
+]);
 
 export interface CskSquadPlayerProfile {
   fullName: string;
