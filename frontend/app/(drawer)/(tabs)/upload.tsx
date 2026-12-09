@@ -346,12 +346,21 @@ export default function ManualMatchEntry() {
         }
 
         if (d.matchInfo) {
-          setTeamAId(d.matchInfo.teamAId || null);
-          setTeamBId(d.matchInfo.teamBId || null);
-          setTeamALogo(d.matchInfo.teamALogo || '');
-          setTeamBLogo(d.matchInfo.teamBLogo || '');
-          setTeamAMasterId(d.matchInfo.teamAMasterId || '');
-          setTeamBMasterId(d.matchInfo.teamBMasterId || '');
+          const rawA = (d.matchInfo.teamA || d.matchInfo.teamName || '').trim();
+          const rawB = (d.matchInfo.teamB || d.matchInfo.opponentTeam || '').trim();
+          const mappedTeamA =
+            resolveMappedTeamName(rawA, teamMappingLookup) ||
+            CSK_DEFAULT_TEAM_NAME;
+          const mappedTeamB = resolveMappedTeamName(rawB, teamMappingLookup);
+          const teamAChangedByMap = mappedTeamA.toLowerCase() !== rawA.toLowerCase();
+          const teamBChangedByMap = mappedTeamB.toLowerCase() !== rawB.toLowerCase();
+
+          setTeamAId(teamAChangedByMap ? null : (d.matchInfo.teamAId || null));
+          setTeamBId(teamBChangedByMap ? null : (d.matchInfo.teamBId || null));
+          setTeamALogo(teamAChangedByMap ? '' : (d.matchInfo.teamALogo || ''));
+          setTeamBLogo(teamBChangedByMap ? '' : (d.matchInfo.teamBLogo || ''));
+          setTeamAMasterId(teamAChangedByMap ? '' : (d.matchInfo.teamAMasterId || ''));
+          setTeamBMasterId(teamBChangedByMap ? '' : (d.matchInfo.teamBMasterId || ''));
           const detectedComp = (d.match?.competition || '').trim().toLowerCase();
           const matchedTourney = detectedComp
             ? tournaments.find(
@@ -360,13 +369,6 @@ export default function ManualMatchEntry() {
                   detectedComp.includes((t.name || '').toLowerCase())
               )
             : null;
-          const mappedTeamA =
-            resolveMappedTeamName(d.matchInfo.teamA || d.matchInfo.teamName || '', teamMappingLookup) ||
-            CSK_DEFAULT_TEAM_NAME;
-          const mappedTeamB = resolveMappedTeamName(
-            d.matchInfo.teamB || d.matchInfo.opponentTeam || '',
-            teamMappingLookup
-          );
           setMatchInfo((prev) => {
             const mappedResultWithTeams = replaceMappedNamesInText(
               d.matchInfo.result || prev.result || '',
@@ -512,10 +514,16 @@ export default function ManualMatchEntry() {
           const mapped = resolveMappedTeamName(val, teamMappingLookup) || CSK_DEFAULT_TEAM_NAME;
           updatedInfo.teamName = mapped;
           newTeamA = mapped;
+          setTeamAId(null);
+          setTeamAMasterId('');
+          setTeamALogo('');
         } else if (field.key === 'opponentTeam') {
           const mapped = resolveMappedTeamName(val, teamMappingLookup);
           updatedInfo.opponentTeam = mapped;
           newTeamB = mapped;
+          setTeamBId(null);
+          setTeamBMasterId('');
+          setTeamBLogo('');
         } else if (field.key === 'result') {
           updatedInfo.result = replaceMappedNamesInText(
             replaceMappedNamesInText(val, teamMappingLookup),
@@ -1111,6 +1119,9 @@ export default function ManualMatchEntry() {
                 value={matchInfo.teamName}
                 onChangeText={t => {
                   setMatchInfo({ ...matchInfo, teamName: t });
+                  setTeamAId(null);
+                  setTeamAMasterId('');
+                  setTeamALogo('');
                   setTeamANeedsReview(false);
                 }}
                 onBlur={() => {
@@ -1163,6 +1174,9 @@ export default function ManualMatchEntry() {
                 value={matchInfo.opponentTeam}
                 onChangeText={t => {
                   setMatchInfo({ ...matchInfo, opponentTeam: t });
+                  setTeamBId(null);
+                  setTeamBMasterId('');
+                  setTeamBLogo('');
                   setTeamBNeedsReview(false);
                 }}
                 onBlur={() => {
@@ -1170,10 +1184,70 @@ export default function ManualMatchEntry() {
                   if (mapped !== matchInfo.opponentTeam) {
                     setMatchInfo(prev => ({ ...prev, opponentTeam: mapped }));
                   }
+                  const target = mapped.trim();
+                  if (target) {
+                    api.post('/teams/resolve', { teamName: target })
+                      .then((res) => {
+                        const resolvedTeam = res.data?.data?.team;
+                        if (resolvedTeam && res.data?.data?.resolved) {
+                          setTeamBId(resolvedTeam._id || null);
+                          setTeamBMasterId(resolvedTeam.teamId || '');
+                          setTeamBLogo(resolvedTeam.logoUrl || resolvedTeam.logo || '');
+                        }
+                      })
+                      .catch(() => {});
+                  }
                 }}
-                placeholder="e.g. Mumbai Indians (or MUM, RCB)"
+                placeholder="e.g. Lucknow Super Giants, Mumbai Indians (or LSG, MI)"
                 placeholderTextColor={colors.textMuted}
               />
+
+              {/* Quick IPL Opponent Team Pills */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, marginTop: 8, paddingVertical: 2 }}
+              >
+                {[
+                  { short: 'LSG', name: 'Lucknow Super Giants', masterId: 'IPL_LSG' },
+                  { short: 'MI', name: 'Mumbai Indians', masterId: 'IPL_MI' },
+                  { short: 'RCB', name: 'Royal Challengers Bengaluru', masterId: 'IPL_RCB' },
+                  { short: 'KKR', name: 'Kolkata Knight Riders', masterId: 'IPL_KKR' },
+                  { short: 'DC', name: 'Delhi Capitals', masterId: 'IPL_DC' },
+                  { short: 'SRH', name: 'Sunrisers Hyderabad', masterId: 'IPL_SRH' },
+                  { short: 'GT', name: 'Gujarat Titans', masterId: 'IPL_GT' },
+                  { short: 'RR', name: 'Rajasthan Royals', masterId: 'IPL_RR' },
+                  { short: 'PBKS', name: 'Punjab Kings', masterId: 'IPL_PBKS' },
+                ].map((opt) => {
+                  const isActive =
+                    teamBMasterId === opt.masterId ||
+                    matchInfo.opponentTeam.trim().toLowerCase() === opt.name.toLowerCase();
+                  return (
+                    <TouchableOpacity
+                      key={opt.masterId}
+                      onPress={() => {
+                        setMatchInfo(prev => ({ ...prev, opponentTeam: opt.name }));
+                        setTeamBId(null);
+                        setTeamBMasterId(opt.masterId);
+                        setTeamBLogo('');
+                        setTeamBNeedsReview(false);
+                      }}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: isActive ? colors.primary : colors.border,
+                        backgroundColor: isActive ? colors.primary + '22' : colors.surfaceLighter,
+                      }}
+                    >
+                      <Text style={{ color: isActive ? colors.primary : colors.textMuted, fontSize: 11, fontWeight: '800' }}>
+                        {opt.short}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
 
               {teamBNeedsReview && teamBCandidates.length > 0 && (
                 <View style={{ marginTop: 6 }}>

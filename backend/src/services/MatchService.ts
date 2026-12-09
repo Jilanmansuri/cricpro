@@ -365,16 +365,42 @@ export class MatchService {
       const team1Id = matchInfo.teamAId || matchInfo.team1Id || payload.teamAId || payload.team1Id;
       const team2Id = matchInfo.teamBId || matchInfo.team2Id || payload.teamBId || payload.team2Id;
 
+      const finalTeamAName = (teamName || rawTeamA || 'Chennai Super Kings').trim();
+      const finalTeamBName = (opponentTeam || rawTeamB || 'Team 2').trim();
+
+      const doesTeamMatchTypedName = async (teamDoc: any, typedName: string): Promise<boolean> => {
+        if (!teamDoc || !typedName) return true;
+        const cleanTyped = this.teamMatchingService.normalizeString(typedName);
+        if (!cleanTyped || cleanTyped === 'team 2' || cleanTyped === 'team a') return true;
+        const candidates = [
+          teamDoc.name,
+          teamDoc.officialName,
+          teamDoc.displayName,
+          teamDoc.shortName,
+          teamDoc.abbreviation,
+          teamDoc.teamId,
+          ...(Array.isArray(teamDoc.aliases) ? teamDoc.aliases : []),
+        ]
+          .filter(Boolean)
+          .map((s: string) => this.teamMatchingService.normalizeString(s));
+        if (candidates.includes(cleanTyped)) return true;
+        const resolvedByName = await this.teamMatchingService.resolveTeamMaster(typedName, undefined, undefined, userId);
+        return Boolean(resolvedByName.team && resolvedByName.team._id.toString() === teamDoc._id.toString());
+      };
+
       let teamA: any = null;
       let teamB: any = null;
 
-      // Try finding by explicit ObjectId or permanent teamId
+      // Try finding by explicit ObjectId or permanent teamId, but reject stale IDs when user typed a different team name
       if (team1Id) {
         if (Types.ObjectId.isValid(team1Id)) {
           teamA = await this.teamRepository.findById(team1Id);
         }
         if (!teamA) {
           teamA = await this.teamRepository.findByTeamId(team1Id, undefined, userId);
+        }
+        if (teamA && !(await doesTeamMatchTypedName(teamA, finalTeamAName))) {
+          teamA = null;
         }
       }
 
@@ -385,10 +411,11 @@ export class MatchService {
         if (!teamB) {
           teamB = await this.teamRepository.findByTeamId(team2Id, undefined, userId);
         }
+        if (teamB && !(await doesTeamMatchTypedName(teamB, finalTeamBName))) {
+          console.log(`[MatchService] Ignoring stale team2Id (${teamB.name}) because user specified '${finalTeamBName}'`);
+          teamB = null;
+        }
       }
-
-      const finalTeamAName = (teamName || rawTeamA || 'Chennai Super Kings').trim();
-      const finalTeamBName = (opponentTeam || rawTeamB || 'Team 2').trim();
 
       if (!teamA) {
         teamA = await this.teamMatchingService.findOrCreateTeam(finalTeamAName, undefined, userId);

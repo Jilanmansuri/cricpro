@@ -255,10 +255,11 @@ SPECIFIC CRICKET EXTRACTION & COLUMN ACCURACY RULES:
     - The bowlers in India's batting innings are the Australian bowlers who bowled to them (Starc, Cummins, etc.).
     - The bowlers in Australia's batting innings are the Indian bowlers who bowled to them (Pandya, Bumrah, Siraj, Patel, Arshdeep).
 
-- DEDUCING OPPONENT TEAM FROM DISMISSAL TEXT:
+- DEDUCING OPPONENT TEAM FROM DISMISSAL TEXT & FRANCHISE MATCHES:
   * If the opponent team (teamB) is not printed in the header, inspect the bowlers and fielders in the dismissal texts.
-  * For example, if fielders/bowlers are Australian players (Green, Starc, Zampa, Smith, Wade, Marsh, Cummins, Warner, Hazlewood), set teamB to 'Australia'. If English, set to 'England', etc.
-  * NEVER leave teamB as generic 'Team B' if the opponent can be deduced from the player names!
+  * Note that IPL/franchise teams contain overseas players (e.g., Noor Ahmad plays for Chennai Super Kings, NOT Afghanistan in IPL; Nicholas Pooran plays for Lucknow Super Giants; Mitchell Starc/Mitchell Marsh may play for IPL teams). NEVER guess Afghanistan just because Noor Ahmad is on the scorecard.
+  * Recognize WCC2 / mobile game franchise names (e.g., Lucknow Nawabs / LKN / LSG -> Lucknow Super Giants, Mumbai Champs / Mumbai Warriors / MI -> Mumbai Indians, Chennai Lions / CSK -> Chennai Super Kings).
+  * NEVER leave teamB as generic 'Team B' if the opponent can be deduced from the header or player names!
 
 - BOWLER EXTRACTION WHEN ONLY BATTING SCORECARD IS PROVIDED:
   * If an innings image shows only the batting scorecard without a separate bowling table:
