@@ -303,8 +303,9 @@ ${JSON.stringify(dbContext)}`;
       .populate('teamA', 'name shortName')
       .populate('teamB', 'name shortName')
       .populate('venueId', 'name')
-      .sort({ date: -1 })
-      .limit(8)
+      .populate('tournamentId', 'name')
+      .sort({ date: -1, createdAt: -1 })
+      .limit(20)
       .lean();
 
     const tournaments = await Tournament.find(ownerFilter).sort({ startDate: -1 }).limit(5).lean();
@@ -337,6 +338,8 @@ ${JSON.stringify(dbContext)}`;
       recentMatches: recentMatches.map((m: any) => ({
         date: m.date,
         format: m.format || normalizeMatchFormat(m),
+        stage: m.stage || 'league',
+        tournament: m.tournamentId?.name || null,
         teamA: getTeamDisplayName(m.teamA),
         teamB: getTeamDisplayName(m.teamB),
         teamAScore: m.teamAScore,

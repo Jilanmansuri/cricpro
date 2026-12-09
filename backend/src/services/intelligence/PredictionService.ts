@@ -382,20 +382,22 @@ export class PredictionService {
       }
 
       const scorecardPlayed = recent.length;
+      const totalLoggedForTeam = tMatches.length;
       const scorecardWinRate = scorecardPlayed > 0 ? safeDiv(wins, scorecardPlayed, 3) : 0.5;
       const scorecardAvgFor = scorecardPlayed > 0 ? safeDiv(runsFor, scorecardPlayed, 1) : 160;
       const scorecardAvgAgainst = scorecardPlayed > 0 ? safeDiv(runsAgainst, scorecardPlayed, 1) : 160;
 
       const pt = standingByTeam.get(tid);
       const ptPlayed = Number(pt?.played) || 0;
-      if (pt && ptPlayed > scorecardPlayed) {
+      // Only blend PointsTable estimates when the team has fewer real logged scorecards than official tournament matches
+      if (pt && ptPlayed > totalLoggedForTeam) {
         const ptWinRate = safeDiv((Number(pt.won) || 0) + 0.5 * (Number(pt.tied) || 0), ptPlayed, 3);
         const matchOvers = Number(req.overs) || (req.format === 'ODI' ? 50 : 20);
         const leaguePar = matchOvers * 8.2;
         const nrrRunMargin = (Number(pt.nrr) || 0) * (matchOvers / 2);
         const ptEstFor = Math.max(80, leaguePar + nrrRunMargin);
         const ptEstAgainst = Math.max(80, leaguePar - nrrRunMargin);
-        const scorecardWeight = scorecardPlayed > 0 ? Math.min(0.45, scorecardPlayed / ptPlayed) : 0;
+        const scorecardWeight = totalLoggedForTeam > 0 ? Math.min(0.45, totalLoggedForTeam / ptPlayed) : 0;
 
         return {
           played: ptPlayed,
