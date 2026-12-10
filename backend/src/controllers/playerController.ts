@@ -2512,6 +2512,13 @@ export const applyNameMappingsToExistingData = async (req: Request, res: Respons
       });
 
       if (existingTarget) {
+        if (existingTarget.name !== targetName && existingTarget.fullName?.toLowerCase() === targetName.toLowerCase()) {
+          if ((existingTarget as any).role === 'all-rounder') existingTarget.role = 'allrounder';
+          existingTarget.name = targetName;
+          if (!existingTarget.aliases.includes(targetName)) existingTarget.aliases.push(targetName);
+          await existingTarget.save();
+          await CareerStats.updateMany({ playerId: existingTarget._id }, { $set: { playerName: targetName } });
+        }
         // Reassign match stats, team rosters & MVP links from old fake-named player to real player
         await PlayerMatchStats.updateMany(
           { playerId: p._id },
@@ -2527,6 +2534,7 @@ export const applyNameMappingsToExistingData = async (req: Request, res: Respons
         await statsService.recalculatePlayerCareer(existingTarget._id as any);
         mergedCount++;
       } else {
+        if ((p as any).role === 'all-rounder') p.role = 'allrounder';
         p.name = targetName;
         if (!p.fullName) p.fullName = targetName;
         if (!p.aliases.includes(targetName)) p.aliases.push(targetName);
