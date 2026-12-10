@@ -45,7 +45,7 @@ export const DEFAULT_PLAYER_NAME_MAPPINGS: Array<{
   { rawSourceName: 'N Sarvesh', targetName: 'Nishant Sindhu', teamTag: 'GT' },
   { rawSourceName: 'A KairavB', targetName: 'Arshad Khan', teamTag: 'GT' },
   { rawSourceName: 'A Kareem', targetName: 'Arshad Khan', teamTag: 'GT' },
-  { rawSourceName: 'A Sanket', targetName: 'Manav Suthar', teamTag: 'GT' },
+  { rawSourceName: 'A Sanket', targetName: 'Arshad Khan', teamTag: 'GT' },
   { rawSourceName: 'K Rethabile', targetName: 'Kagiso Rabada', teamTag: 'GT' },
   { rawSourceName: 'R Khizar', targetName: 'Rashid Khan', teamTag: 'GT' },
   { rawSourceName: 'M ShaanB', targetName: 'Mohammed Siraj', teamTag: 'GT' },
@@ -56,7 +56,7 @@ export const DEFAULT_PLAYER_NAME_MAPPINGS: Array<{
   { rawSourceName: 'A DarshanC', targetName: 'Ashok Sharma', teamTag: 'GT' },
   { rawSourceName: 'A KamalB', targetName: 'Gurnoor Brar', teamTag: 'GT' },
   { rawSourceName: 'S Rovin', targetName: 'Sherfane Rutherford', teamTag: 'GT' },
-  { rawSourceName: 'D Faizan', targetName: 'Glenn Phillips', teamTag: 'GT' },
+  { rawSourceName: 'D Faizan', targetName: 'David Miller', teamTag: 'GT' },
   { rawSourceName: 'Z Fletcher', targetName: 'Jason Holder', teamTag: 'GT' },
   // India Short Names -> Full Names
   { rawSourceName: 'R Sharma', targetName: 'Rohit Sharma', teamTag: 'IND' },
