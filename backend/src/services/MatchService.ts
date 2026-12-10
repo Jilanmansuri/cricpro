@@ -372,7 +372,10 @@ export class MatchService {
       const team1Id = matchInfo.teamAId || matchInfo.team1Id || payload.teamAId || payload.team1Id;
       const team2Id = matchInfo.teamBId || matchInfo.team2Id || payload.teamBId || payload.team2Id;
 
-      const finalTeamAName = (teamName || rawTeamA || 'Chennai Super Kings').trim();
+      const finalTeamAName = (teamName || rawTeamA || '').trim();
+      if (!finalTeamAName) {
+        throw new Error('Team 1 (Team A) name is required');
+      }
       const finalTeamBName = (opponentTeam || rawTeamB || 'Team 2').trim();
 
       const doesTeamMatchTypedName = async (teamDoc: any, typedName: string): Promise<boolean> => {

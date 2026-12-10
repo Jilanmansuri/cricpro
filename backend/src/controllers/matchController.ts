@@ -2,7 +2,6 @@ import { Request, Response } from 'express';
 import { MatchRepository } from '../repositories/MatchRepository';
 import { PlayerMatchStatsRepository } from '../repositories/PlayerMatchStatsRepository';
 import { MatchService } from '../services/MatchService';
-import { Player } from '../models/Player';
 import { cacheManager } from '../utils/cacheManager';
 
 const matchRepository = new MatchRepository();
@@ -213,9 +212,6 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     );
 
     // 1. Anchor Team A (My Team) = ALWAYS Chennai Super Kings when CSK is in the match or Team A is unspecified
-    const dbPlayers = await Player.find({});
-    const dbPlayerNames = new Set(dbPlayers.map(p => p.name.trim().toLowerCase()));
-
     const rawInn1 = extractedScorecard.innings?.[0] || {};
     const rawInn2 = extractedScorecard.innings?.[1] || {};
 
@@ -236,14 +232,6 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       const bowlersCount = (inn.bowlers || []).filter((b: any) => isCskPlayerName(b.name)).length;
       return battersCount + bowlersCount;
     };
-
-    const inn1BatterUserMatches = (rawInn1.batters || []).filter((b: any) =>
-      b.name && dbPlayerNames.has(b.name.trim().toLowerCase())
-    ).length;
-
-    const inn2BatterUserMatches = (rawInn2.batters || []).filter((b: any) =>
-      b.name && dbPlayerNames.has(b.name.trim().toLowerCase())
-    ).length;
 
     const inn1CskBatters = (rawInn1.batters || []).filter((b: any) => isCskPlayerName(b.name)).length;
     const inn2CskBatters = (rawInn2.batters || []).filter((b: any) => isCskPlayerName(b.name)).length;
@@ -267,18 +255,19 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     let teamBInnings = rawInn2;
     let shouldSwapTeams = false;
 
-    // Priority 1: Keep Team A = CSK metadata slot
+    // Priority 1: Keep Team A = CSK metadata slot ONLY when CSK is clearly playing
+    const hasStrongCskEvidence = Math.max(inn1CskEvidence, inn2CskEvidence) >= 3;
     if (teamBIsCsk && !teamAIsCsk) {
       shouldSwapTeams = true;
-    } else if (!teamAIsCsk && inn2CskEvidence > inn1CskEvidence) {
+    } else if (!teamAIsCsk && !teamBIsCsk && hasStrongCskEvidence && inn2CskEvidence > inn1CskEvidence) {
       shouldSwapTeams = true;
     }
 
-    // Priority 2: Independently align innings (teamAInnings MUST be CSK batting innings)
-    if (inn2CskEvidence > inn1CskEvidence) {
+    // Priority 2: Align innings so Team A's batting matches Team A's team name (or CSK if clearly playing)
+    if ((teamAIsCsk || teamBIsCsk || hasStrongCskEvidence) && inn2CskEvidence > inn1CskEvidence) {
       teamAInnings = rawInn2;
       teamBInnings = rawInn1;
-    } else if (inn1CskEvidence > inn2CskEvidence) {
+    } else if ((teamAIsCsk || teamBIsCsk || hasStrongCskEvidence) && inn1CskEvidence > inn2CskEvidence) {
       teamAInnings = rawInn1;
       teamBInnings = rawInn2;
     } else if (inn2BatCskName && !inn1BatCskName) {
@@ -287,10 +276,6 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
     } else if (inn1BatCskName && !inn2BatCskName) {
       teamAInnings = rawInn1;
       teamBInnings = rawInn2;
-    } else if (!teamAIsCsk && !teamBIsCsk && inn2BatterUserMatches > inn1BatterUserMatches) {
-      teamAInnings = rawInn2;
-      teamBInnings = rawInn1;
-      shouldSwapTeams = true;
     } else if (!teamAIsCsk && !teamBIsCsk && inn2BatTeamLower && inn2BatTeamLower === teamANameLower && inn1BatTeamLower !== teamANameLower) {
       teamAInnings = rawInn2;
       teamBInnings = rawInn1;
@@ -310,12 +295,11 @@ export const uploadScorecard = async (req: Request, res: Response): Promise<void
       activeRawTeamB = extractedScorecard.match.teamA;
     }
 
-    // If Team A (My Team) wasn't identified or has CSK players with generic/missing team name, lock My Team to Chennai Super Kings
+    // Only default Team A to CSK when Team A name is generic/missing AND strong CSK squad evidence (>= 3 CSK players) exists
     const isGenericTeamA =
       !activeRawTeamA ||
       ['team a', 'team 1', 'unknown', 'null', ''].includes(String(activeRawTeamA).trim().toLowerCase());
-    if ((isGenericTeamA && !isCskNameOrTeam(activeTeamBResolution, activeRawTeamB)) ||
-        (!isCskNameOrTeam(activeTeamAResolution, activeRawTeamA) && !isCskNameOrTeam(activeTeamBResolution, activeRawTeamB) && countCskPlayers(teamAInnings) > 0)) {
+    if (isGenericTeamA && !isCskNameOrTeam(activeTeamBResolution, activeRawTeamB) && countCskPlayers(teamAInnings) >= 3) {
       const cskRes = await teamMatchingService.resolveTeamMaster(CSK_CANONICAL_NAME, { league: 'IPL' }, undefined, userId);
       activeTeamAResolution = cskRes;
       activeRawTeamA = CSK_CANONICAL_NAME;

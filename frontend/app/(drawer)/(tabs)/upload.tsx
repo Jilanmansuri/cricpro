@@ -108,7 +108,7 @@ export default function ManualMatchEntry() {
   const [teamBId, setTeamBId] = useState<string | null>(null);
   const [teamALogo, setTeamALogo] = useState<string>('');
   const [teamBLogo, setTeamBLogo] = useState<string>('');
-  const [teamAMasterId, setTeamAMasterId] = useState<string>(CSK_DEFAULT_MASTER_ID);
+  const [teamAMasterId, setTeamAMasterId] = useState<string>('');
   const [teamBMasterId, setTeamBMasterId] = useState<string>('');
   const [teamACandidates, setTeamACandidates] = useState<TeamCandidate[]>([]);
   const [teamBCandidates, setTeamBCandidates] = useState<TeamCandidate[]>([]);
@@ -125,7 +125,7 @@ export default function ManualMatchEntry() {
 
   const [matchInfo, setMatchInfo] = useState<MatchInfoForm>(() => ({
     date: new Date().toISOString().split('T')[0],
-    teamName: CSK_DEFAULT_TEAM_NAME,
+    teamName: '',
     opponentTeam: '',
     venueName: '',
     tournamentId: incomingTournamentId || '',
@@ -215,9 +215,6 @@ export default function ManualMatchEntry() {
         );
         if (csk) {
           setCskTeamMaster({ id: csk._id, logo: csk.logoUrl || csk.logo || '' });
-          setTeamAId((prev) => prev || csk._id);
-          setTeamAMasterId((prev) => prev || csk.teamId || CSK_DEFAULT_MASTER_ID);
-          setTeamALogo((prev) => prev || csk.logoUrl || csk.logo || '');
         }
       })
       .catch(() => {});
@@ -350,9 +347,7 @@ export default function ManualMatchEntry() {
         if (d.matchInfo) {
           const rawA = (d.matchInfo.teamA || d.matchInfo.teamName || '').trim();
           const rawB = (d.matchInfo.teamB || d.matchInfo.opponentTeam || '').trim();
-          const mappedTeamA =
-            resolveMappedTeamName(rawA, teamMappingLookup) ||
-            CSK_DEFAULT_TEAM_NAME;
+          const mappedTeamA = resolveMappedTeamName(rawA, teamMappingLookup);
           const mappedTeamB = resolveMappedTeamName(rawB, teamMappingLookup);
           const teamAChangedByMap = mappedTeamA.toLowerCase() !== rawA.toLowerCase();
           const teamBChangedByMap = mappedTeamB.toLowerCase() !== rawB.toLowerCase();
@@ -378,7 +373,7 @@ export default function ManualMatchEntry() {
             );
             return {
               ...prev,
-              teamName: mappedTeamA,
+              teamName: mappedTeamA || prev.teamName,
               opponentTeam: mappedTeamB || prev.opponentTeam,
               venueName: d.matchInfo.venue || d.matchInfo.venueName || prev.venueName,
               date: d.matchInfo.date || prev.date,
@@ -513,7 +508,7 @@ export default function ManualMatchEntry() {
       if (field.value.trim()) {
         const val = field.value.trim();
         if (field.key === 'teamName') {
-          const mapped = resolveMappedTeamName(val, teamMappingLookup) || CSK_DEFAULT_TEAM_NAME;
+          const mapped = resolveMappedTeamName(val, teamMappingLookup);
           updatedInfo.teamName = mapped;
           newTeamA = mapped;
           setTeamAId(null);
@@ -735,7 +730,7 @@ export default function ManualMatchEntry() {
   const resetFormState = useCallback(() => {
     setMatchInfo({
       date: new Date().toISOString().split('T')[0],
-      teamName: CSK_DEFAULT_TEAM_NAME,
+      teamName: '',
       opponentTeam: '',
       venueName: '',
       tournamentId: '',
@@ -745,11 +740,11 @@ export default function ManualMatchEntry() {
       mvp: '',
       stage: 'league',
     });
-    setTeamAId(cskTeamMaster.id);
+    setTeamAId(null);
     setTeamBId(null);
-    setTeamALogo(cskTeamMaster.logo);
+    setTeamALogo('');
     setTeamBLogo('');
-    setTeamAMasterId(CSK_DEFAULT_MASTER_ID);
+    setTeamAMasterId('');
     setTeamBMasterId('');
     setTeamACandidates([]);
     setTeamBCandidates([]);
@@ -767,7 +762,7 @@ export default function ManualMatchEntry() {
     setExtractionEngine(null);
     setValidationWarnings([]);
     setActiveTab(0);
-  }, [createInitialBatting, createInitialBowling, cskTeamMaster]);
+  }, [createInitialBatting, createInitialBowling]);
 
   const saveMatch = useCallback(async () => {
     if (isSavingRef.current) return;
@@ -1110,7 +1105,7 @@ export default function ManualMatchEntry() {
 
             <View style={styles.inputGroup}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <Text style={[styles.label, { color: colors.textMuted }]}>Team 1 (My Team • CSK)</Text>
+                <Text style={[styles.label, { color: colors.textMuted }]}>Team 1 (My Team)</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   {matchInfo.teamName !== CSK_DEFAULT_TEAM_NAME && (
                     <TouchableOpacity
@@ -1123,7 +1118,7 @@ export default function ManualMatchEntry() {
                       }}
                       style={{ backgroundColor: '#F59E0B22', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 4 }}
                     >
-                      <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '800' }}>Reset to CSK</Text>
+                      <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '800' }}>Use CSK</Text>
                     </TouchableOpacity>
                   )}
                   {teamAMasterId ? (
@@ -1144,12 +1139,14 @@ export default function ManualMatchEntry() {
                   setTeamANeedsReview(false);
                 }}
                 onBlur={() => {
-                  const mapped = resolveMappedTeamName(matchInfo.teamName || CSK_DEFAULT_TEAM_NAME, teamMappingLookup);
+                  const trimmed = matchInfo.teamName.trim();
+                  if (!trimmed) return;
+                  const mapped = resolveMappedTeamName(trimmed, teamMappingLookup);
                   if (mapped !== matchInfo.teamName) {
                     setMatchInfo(prev => ({ ...prev, teamName: mapped }));
                   }
                 }}
-                placeholder="Chennai Super Kings"
+                placeholder="e.g. India, Chennai Super Kings, GT..."
                 placeholderTextColor={colors.textMuted}
               />
 
