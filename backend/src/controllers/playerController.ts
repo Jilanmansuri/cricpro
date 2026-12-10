@@ -2501,18 +2501,25 @@ export const applyNameMappingsToExistingData = async (req: Request, res: Respons
       const targetName = service.resolveName(p.name, lookup);
       if (targetName === p.name) continue;
 
+      const escapedTarget = targetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const existingTarget = await Player.findOne({
         _id: { $ne: p._id },
         ...(userId ? { createdBy: userId } : {}),
-        name: { $regex: new RegExp(`^${targetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        $or: [
+          { name: { $regex: new RegExp(`^${escapedTarget}$`, 'i') } },
+          { fullName: { $regex: new RegExp(`^${escapedTarget}$`, 'i') } },
+        ],
       });
 
       if (existingTarget) {
-        // Reassign match stats & MVP links from old fake-named player to real player
+        // Reassign match stats, team rosters & MVP links from old fake-named player to real player
         await PlayerMatchStats.updateMany(
           { playerId: p._id },
           { $set: { playerId: existingTarget._id, playerName: existingTarget.name } }
         );
+        const { Team } = await import('../models/Team');
+        await Team.updateMany({ players: p._id }, { $addToSet: { players: existingTarget._id } });
+        await Team.updateMany({ players: p._id }, { $pull: { players: p._id } });
         const { Match } = await import('../models/Match');
         await Match.updateMany({ mvp: p._id }, { $set: { mvp: existingTarget._id } });
         await CareerStats.deleteMany({ playerId: p._id });
